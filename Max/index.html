@@ -110,6 +110,16 @@
         <button id="btn-test-note" class="btn btn-mini btn-audition" title="Hold or click to play Middle C (C4) on MAX">
           &#9834; Audition C4
         </button>
+        <div class="kbd-controls">
+          <label class="kbd-toggle" for="chk-kbd-play" title="Play notes with computer keyboard (/;p0...1 right-to-left). [ / ] shifts octave, Esc = All Notes Off">
+            <input type="checkbox" id="chk-kbd-play" checked />
+            <span class="kbd-led" id="kbd-led"></span>
+            <span>Keys Play</span>
+            <span class="kbd-oct" id="kbd-oct-label">C3</span>
+          </label>
+          <button id="btn-oct-down" class="btn btn-mini btn-oct" title="Octave down ([)">&#8722;</button>
+          <button id="btn-oct-up" class="btn btn-mini btn-oct" title="Octave up (])">+</button>
+        </div>
       </div>
 
       <div class="utility-group">

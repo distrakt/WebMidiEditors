@@ -23,12 +23,63 @@ const state = {
   preset: 80, // 0..99
   ramSlot: 80, // 80..99 (writable RAM target)
   sendEveryChange: false,
+  kbdPlay: true,
+  kbdBaseNote: 48, // C3 ('/' = C3, 'm' = Middle C4, '1' = D#6)
   enabledMidiOutIds: new Set(),
   pendingFetchTimer: null,
   pendingFetchPreset: null,
   auditionActive: false,
   patch: createBasicSound('saw'),
 };
+
+// Right-to-left 4-row chromatic keyboard scale (40 semitones: '/' lowest -> '1' highest)
+const KBD_SCALE = '/;p0.lo9,ki8mju7nhy6bgt5vfr4cde3xsw2zaq1';
+const CHAR_TO_SEMITONE = new Map(Array.from(KBD_SCALE, (ch, idx) => [ch, idx]));
+const CODE_TO_CHAR = {
+  Slash: '/',
+  Semicolon: ';',
+  Period: '.',
+  Comma: ',',
+  Digit0: '0',
+  Digit1: '1',
+  Digit2: '2',
+  Digit3: '3',
+  Digit4: '4',
+  Digit5: '5',
+  Digit6: '6',
+  Digit7: '7',
+  Digit8: '8',
+  Digit9: '9',
+  KeyA: 'a',
+  KeyB: 'b',
+  KeyC: 'c',
+  KeyD: 'd',
+  KeyE: 'e',
+  KeyF: 'f',
+  KeyG: 'g',
+  KeyH: 'h',
+  KeyI: 'i',
+  KeyJ: 'j',
+  KeyK: 'k',
+  KeyL: 'l',
+  KeyM: 'm',
+  KeyN: 'n',
+  KeyO: 'o',
+  KeyP: 'p',
+  KeyQ: 'q',
+  KeyR: 'r',
+  KeyS: 's',
+  KeyT: 't',
+  KeyU: 'u',
+  KeyV: 'v',
+  KeyW: 'w',
+  KeyX: 'x',
+  KeyY: 'y',
+  KeyZ: 'z',
+};
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+// Tracks currently held computer keys -> { note, channel } to prevent stuck notes
+const activeKbdNotes = new Map();
 
 // Map paramId -> UI updater function
 const controlUpdaters = new Map();
@@ -60,6 +111,11 @@ const el = {
   btnPushCcs: document.getElementById('btn-push-ccs'),
   btnEnableMidi: document.getElementById('btn-enable-midi'),
   btnTestNote: document.getElementById('btn-test-note'),
+  chkKbdPlay: document.getElementById('chk-kbd-play'),
+  kbdToggleLabel: document.querySelector('.kbd-toggle'),
+  kbdOctLabel: document.getElementById('kbd-oct-label'),
+  btnOctDown: document.getElementById('btn-oct-down'),
+  btnOctUp: document.getElementById('btn-oct-up'),
   btnInitSaw: document.getElementById('btn-init-saw'),
   btnInitPulse: document.getElementById('btn-init-pulse'),
   btnRandomize: document.getElementById('btn-randomize'),
@@ -101,6 +157,8 @@ function savePrefs() {
         preset: state.preset,
         ramSlot: state.ramSlot,
         sendEveryChange: state.sendEveryChange,
+        kbdPlay: state.kbdPlay,
+        kbdBaseNote: state.kbdBaseNote,
       })
     );
   } catch {
@@ -740,6 +798,123 @@ function noteOffC4() {
   sendRawMidi([status, 60, 0x00], `Note Off C4 (60) Ch ${state.channel}`);
 }
 
+// ==================== COMPUTER KEYBOARD MIDI PLAY ====================
+function midiNoteName(note) {
+  const oct = Math.floor(note / 12) - 1;
+  return `${NOTE_NAMES[note % 12]}${oct}`;
+}
+
+function updateKbdDisplay() {
+  el.kbdOctLabel.textContent = midiNoteName(state.kbdBaseNote);
+  el.kbdToggleLabel.classList.toggle('playing', activeKbdNotes.size > 0);
+}
+
+function shiftKbdOctave(deltaOctaves) {
+  const next = Math.max(24, Math.min(72, state.kbdBaseNote + deltaOctaves * 12));
+  if (next === state.kbdBaseNote) return;
+  state.kbdBaseNote = next;
+  updateKbdDisplay();
+  savePrefs();
+  const topNote = Math.min(127, next + KBD_SCALE.length - 1);
+  setActionStatus(`Keyboard range: ${midiNoteName(next)} – ${midiNoteName(topNote)}`);
+}
+
+function releaseAllKbdNotes(sendPanicCC = false) {
+  for (const [, entry] of activeKbdNotes) {
+    if (state.midiOut) {
+      const status = 0x90 | (entry.channel - 1);
+      sendRawMidi([status, entry.note, 0x00], `Note Off ${midiNoteName(entry.note)} (${entry.note}) Ch ${entry.channel}`);
+    }
+  }
+  activeKbdNotes.clear();
+  if (sendPanicCC && state.midiOut) {
+    const ccStatus = 0xB0 | (state.channel - 1);
+    sendRawMidi([ccStatus, 0x7B, 0x00], `All Notes Off (Ch ${state.channel})`);
+  }
+  updateKbdDisplay();
+}
+
+function isTypingElement(target) {
+  if (!target || target === document.body) return false;
+  const tag = target.tagName;
+  if (tag === 'SELECT' || tag === 'TEXTAREA') return true;
+  if (tag === 'INPUT') {
+    const type = (target.type || '').toLowerCase();
+    return type !== 'range' && type !== 'checkbox' && type !== 'button' && type !== 'radio';
+  }
+  return Boolean(target.isContentEditable);
+}
+
+function getSemitoneFromKeyEvent(e) {
+  const keyChar = (e.key || '').toLowerCase();
+  if (CHAR_TO_SEMITONE.has(keyChar)) {
+    return CHAR_TO_SEMITONE.get(keyChar);
+  }
+  // Fallback to physical US key code (handles Shift/CapsLock altering punctuation)
+  const mappedChar = CODE_TO_CHAR[e.code];
+  if (mappedChar !== undefined && CHAR_TO_SEMITONE.has(mappedChar)) {
+    return CHAR_TO_SEMITONE.get(mappedChar);
+  }
+  return null;
+}
+
+function handleKbdKeyDown(e) {
+  if (!state.kbdPlay) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.repeat) return;
+  if (isTypingElement(document.activeElement)) return;
+
+  if (e.key === 'Escape') {
+    releaseAllKbdNotes(true);
+    setActionStatus('All Notes Off');
+    return;
+  }
+
+  if (e.key === '[' || e.code === 'BracketLeft') {
+    e.preventDefault();
+    shiftKbdOctave(-1);
+    return;
+  }
+  if (e.key === ']' || e.code === 'BracketRight') {
+    e.preventDefault();
+    shiftKbdOctave(1);
+    return;
+  }
+
+  const semitone = getSemitoneFromKeyEvent(e);
+  if (semitone === null) return;
+
+  e.preventDefault();
+  const keyId = e.code || (e.key || '').toLowerCase();
+  if (activeKbdNotes.has(keyId)) return;
+
+  if (!ensureMidiOut()) return;
+
+  const note = Math.max(0, Math.min(127, state.kbdBaseNote + semitone));
+  const ch = state.channel;
+  activeKbdNotes.set(keyId, { note, channel: ch });
+
+  const status = 0x90 | (ch - 1);
+  sendRawMidi([status, note, 0x64], `Note On ${midiNoteName(note)} (${note}) Ch ${ch}`);
+  updateKbdDisplay();
+
+  const heldNames = Array.from(activeKbdNotes.values(), (n) => midiNoteName(n.note)).join(' ');
+  setActionStatus(`♪ ${heldNames}`);
+}
+
+function handleKbdKeyUp(e) {
+  const keyId = e.code || (e.key || '').toLowerCase();
+  const entry = activeKbdNotes.get(keyId);
+  if (!entry) return;
+
+  activeKbdNotes.delete(keyId);
+  if (state.midiOut) {
+    const status = 0x90 | (entry.channel - 1);
+    sendRawMidi([status, entry.note, 0x00], `Note Off ${midiNoteName(entry.note)} (${entry.note}) Ch ${entry.channel}`);
+  }
+  updateKbdDisplay();
+}
+
 function randomizePatch() {
   const randInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
   const p = {};
@@ -802,11 +977,18 @@ async function importSyxFile(file) {
 
 // ==================== EVENT WIRING ====================
 function bindEvents() {
-  el.midiIn.addEventListener('change', () => selectMidiIn(el.midiIn.value));
-  el.midiOut.addEventListener('change', () => selectMidiOut(el.midiOut.value));
+  el.midiIn.addEventListener('change', () => {
+    selectMidiIn(el.midiIn.value);
+    el.midiIn.blur();
+  });
+  el.midiOut.addEventListener('change', () => {
+    selectMidiOut(el.midiOut.value);
+    el.midiOut.blur();
+  });
 
   el.midiChannel.addEventListener('change', () => {
     state.channel = Number(el.midiChannel.value);
+    el.midiChannel.blur();
     savePrefs();
     setActionStatus(`MIDI Channel set to ${state.channel}`);
   });
@@ -825,6 +1007,7 @@ function bindEvents() {
     if (state.preset >= 80) {
       state.ramSlot = state.preset;
     }
+    el.presetSelect.blur();
     updatePresetDisplay();
     savePrefs();
     const isRam = state.preset >= 80;
@@ -840,6 +1023,7 @@ function bindEvents() {
     if (state.preset >= 80) {
       state.preset = state.ramSlot;
     }
+    el.ramSlotSelect.blur();
     updatePresetDisplay();
     savePrefs();
   });
@@ -895,6 +1079,26 @@ function bindEvents() {
     if (e.key === ' ' || e.key === 'Enter') noteOffC4();
   });
 
+  // Computer keyboard MIDI note playing
+  el.chkKbdPlay.addEventListener('change', () => {
+    state.kbdPlay = el.chkKbdPlay.checked;
+    if (!state.kbdPlay) releaseAllKbdNotes(false);
+    savePrefs();
+    setActionStatus(
+      state.kbdPlay
+        ? `Keyboard play ON (/ = ${midiNoteName(state.kbdBaseNote)}, [ / ] octave, Esc panic)`
+        : 'Keyboard play OFF'
+    );
+  });
+  el.btnOctDown.addEventListener('click', () => shiftKbdOctave(-1));
+  el.btnOctUp.addEventListener('click', () => shiftKbdOctave(1));
+  window.addEventListener('keydown', handleKbdKeyDown);
+  window.addEventListener('keyup', handleKbdKeyUp);
+  window.addEventListener('blur', () => releaseAllKbdNotes(false));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) releaseAllKbdNotes(false);
+  });
+
   el.btnInitSaw.addEventListener('click', () => {
     state.patch = createBasicSound('saw');
     ccThrottle.clear();
@@ -948,9 +1152,15 @@ function boot() {
     state.ramSlot = prefs.ramSlot;
   }
   state.sendEveryChange = Boolean(prefs.sendEveryChange);
+  if (typeof prefs.kbdPlay === 'boolean') state.kbdPlay = prefs.kbdPlay;
+  if (typeof prefs.kbdBaseNote === 'number' && prefs.kbdBaseNote >= 24 && prefs.kbdBaseNote <= 72) {
+    state.kbdBaseNote = prefs.kbdBaseNote;
+  }
 
   el.midiChannel.value = String(state.channel);
   el.chkSendEvery.checked = state.sendEveryChange;
+  el.chkKbdPlay.checked = state.kbdPlay;
+  updateKbdDisplay();
 
   updatePresetDisplay();
   syncAllControlsFromPatch();

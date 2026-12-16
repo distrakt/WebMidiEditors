@@ -379,6 +379,87 @@ html, body {
   color: var(--sci-amber);
 }
 
+.kbd-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.kbd-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 25px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subpanel);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+
+.kbd-toggle:hover {
+  border-color: #525c70;
+  color: var(--text-primary);
+}
+
+.kbd-toggle input[type="checkbox"] {
+  accent-color: var(--sci-cyan);
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.kbd-toggle .kbd-led {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3a404d;
+  transition: background 0.08s, box-shadow 0.08s;
+}
+
+.kbd-toggle:has(input:checked) {
+  border-color: rgba(72, 184, 240, 0.45);
+  color: var(--text-primary);
+}
+
+.kbd-toggle:has(input:checked) .kbd-led {
+  background: var(--sci-cyan);
+  box-shadow: 0 0 6px rgba(72, 184, 240, 0.65);
+}
+
+.kbd-toggle.playing {
+  border-color: var(--sci-amber);
+  background: rgba(255, 159, 36, 0.12);
+}
+
+.kbd-toggle.playing .kbd-led {
+  background: var(--sci-amber);
+  box-shadow: 0 0 8px var(--sci-amber);
+}
+
+.kbd-oct {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--sci-cyan);
+  background: #1c2029;
+  border: 1px solid #2a303d;
+  border-radius: 3px;
+  padding: 0 4px;
+}
+
+.btn-oct {
+  width: 24px;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
 /* Live checkbox pill */
 .live-toggle {
   display: inline-flex;
