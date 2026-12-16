@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sequential Circuits MAX — MIDI Implementation, Parameters &amp; SysEx Bit Map</title>
+  <meta name="description"
+    content="Complete MIDI implementation, CC parameter table (#02-#36), and 16-byte SysEx bit map for the Sequential Circuits MAX synthesizer (Manual MG620B)." />
+  <style>
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      color: #060709;
+      background: #e6e8ec;
+    }
+
+    pre {
+      margin: 0 auto;
+      padding: 28px 32px 48px;
+      max-width: 114ch;
+      overflow-x: auto;
+      font-family: "Courier", Courier, ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: 13.5px;
+      line-height: 1.45;
+      tab-size: 4;
+    }
+  </style>
+</head>
+
+<body>
+  <pre>================================================================================
+SEQUENTIAL CIRCUITS MAX
+MIDI IMPLEMENTATION, PARAMETER TABLE &amp; SYSEX BIT MAP
+================================================================================
+
+Source:  MAX MIDIGUIDE (Manual No. MG620B, October 1984)
+         Software Release: PSIX0_0_0
+         by Rick Davies and Stanley Jungleib, Sequential Circuits Inc.
+
+--------------------------------------------------------------------------------
+1. OVERVIEW &amp; MEMORY ARCHITECTURE
+--------------------------------------------------------------------------------
+
+The Sequential Circuits MAX is a 6-voice polyphonic analog synthesizer sharing
+the same voice architecture and 16-byte patch format as the Sequential Circuits
+Six-Trak (except the Six-Trak UNISON switch bit Z5 is unused/ignored on MAX).
+
+  Sound Locations 00-79 : Factory presets permanently stored in ROM (read-only).
+                          Cannot be overwritten by SysEx Sound Dump Receive,
+                          but CAN be read via SysEx Sound Dump Request and
+                          edited live in Scratchpad via MIDI CC Parameter Change.
+
+  Sound Locations 80-99 : 20 user RAM sound slots (writable via SysEx Sound Dump
+                          Receive). Volatile memory — erased when power is off.
+
+  Scratchpad Memory     : Whenever any sound (00-99) is selected, MAX copies it
+                          into Scratchpad. MIDI Parameter Change (CC) messages
+                          modify the Scratchpad in real time without altering
+                          the stored ROM or RAM sound. To keep edits, dump the
+                          complete 16-byte sound to RAM slot 80-99 via SysEx.
+
+Power-Up Defaults:
+  - MIDI Mode 1 (Omni On / Mono Off), Basic Channel = 3
+  - MIDI Sound (Program) Changes : ENABLED
+  - External Pitch &amp; Mod Wheels  : ENABLED
+  - MIDI Parameter Changes (CC)  : DISABLED  (enable via Erase-34 or SysEx 7EH)
+  - External Keyboard Velocity   : DISABLED  (enable via Erase-36)
+
+Note on Hex/Decimal Notation:
+  Status and data bytes below are shown in hex (H) and binary; parameter numbers
+  and ranges in descriptions are decimal unless marked with H.
+  "n" (nnnn) = 0-based MIDI channel (0-15 for Channels 1-16; default Ch 3 = 2H).
+
+
+--------------------------------------------------------------------------------
+2. MIDI &amp; SYSTEM EXCLUSIVE MESSAGES USED BY THE EDITOR
+--------------------------------------------------------------------------------
+
+2.1  ENABLE ALL MIDI SEND/RECEIVES  (Computer -&gt; MAX)
+     Forces wheels, sound changes, and parameter changes to be enabled on MAX.
+
+     Status     2nd        3rd        4th
+     F0H        01H        7EH        F7H
+     1111 0000  0000 0001  0111 1110  1111 0111
+     (SYS EX)   (SCI ID)   (ENABLE)   (EOX)
+
+
+2.2  SOUND (PROGRAM) CHANGE  (Computer &lt;-&gt; MAX, if enabled)
+     Selects sound #P into MAX Scratchpad. In Mode 1 (Omni On), changes all
+     six voices to sound #P regardless of channel.
+
+     Status     2nd
+     CnH        ppH
+     1100 nnnn  0ppp pppp
+                P = 00-99 (00H-63H)
+                (P = 00-79 if no user sounds have been loaded into RAM 80-99)
+
+     Note: After sending a SysEx Sound Dump to RAM slot P (80-99), send a
+     Program Change CnH P so MAX copies the updated RAM slot into Scratchpad
+     and makes it immediately audible.
+
+
+2.3  PARAMETER CHANGE / CONTINUOUS CONTROLLER  (Computer -&gt; MAX, if enabled)
+     Modifies one parameter of the active Scratchpad sound in real time.
+
+     Status     2nd        3rd
+     BnH        ccH        vvH
+     1011 nnnn  0ccc cccc  0vvv vvvv
+                C = Parameter # (02-36 decimal, 02H-24H)
+                V = Parameter Value, LEFT-JUSTIFIED in 7 bits: val &lt;&lt; (7 - bits)
+                    Unused lower bits ("x" in Table 2) are don't-care.
+
+     Special Case — External Modulation Amount (Mod Wheel, Parameter #01):
+     BnH        01H        000m mmmm   (5 bits, RIGHT-JUSTIFIED, 0-31)
+     Added to #18 LFO PROG AMOUNT across all six voices. Parameter #00 unused.
+
+
+2.4  NOTE ON / NOTE OFF  (Computer &lt;-&gt; MAX, used by Audition button)
+     Note On:   9nH        kkH        vvH
+                1001 nnnn  0kkk kkkk  0vvv vxxx
+                K = 36 (C0) to 96 (notes outside range transposed by octave)
+                V = 00H is Note Off; 3 LSBs ignored; V ignored unless enabled.
+     Note Off:  8nH        kkH        vvH   (V ignored)
+                or 9nH kkH 00H.
+
+
+2.5  SOUND DUMP REQUEST  (Computer -&gt; MAX)
+     Requests MAX to transmit the 37-byte SysEx Sound Dump for sound #P.
+
+     F0H        01H        00H        ppH        F7H
+     1111 0000  0000 0001  0000 0000  0ppp pppp  1111 0111
+     (SYS EX)   (SCI ID)   (REQUEST)  (Sound #)  (EOX)
+                                      P = 00-99 (ROM 00-79 or RAM 80-99)
+                                      (P = 127 / 7FH dumps Song 1 &amp; Song 2)
+
+
+2.6  MAX SOUND DUMP  (MAX -&gt; Computer: P = 00-99; Computer -&gt; MAX: P = 80-99)
+     Total message length: 37 bytes.
+
+     F0H        01H        08H        ppH        &lt;32 nibble bytes&gt;   F7H
+     1111 0000  0000 0001  0000 1000  0ppp pppp  0000 xxxx ...       1111 0111
+     (SYS EX)   (SCI ID)   (MAX ID)   (Sound #)  (data)              (EOX)
+
+     - Receive on MAX: P must be 80-99 (50H-63H). (P = 127 = Song 1 &amp; Song 2.)
+     - Six-Trak Compatibility: MAX also accepts device ID 05H (Six-Trak ID)
+       for P = 80-99 using the exact same 32-nibble payload format.
+     - Nibble Packing: The 16 bytes of packed sound data (Table 1) are sent as
+       32 four-bit nibbles, right-justified (00H-0FH), LS NIBBLE SENT FIRST:
+
+         For byte index i = 0..15:
+           sysex[4 + 2*i]     = byte[i] &amp; 0x0F         (LS nibble, 0000 xxxx)
+           sysex[4 + 2*i + 1] = (byte[i] &gt;&gt; 4) &amp; 0x0F  (MS nibble, 0000 yyyy)
+
+         Reassembly on receive:
+           byte[i] = (sysex[4 + 2*i] &amp; 0x0F) | ((sysex[4 + 2*i + 1] &amp; 0x0F) &lt;&lt; 4)
+
+
+--------------------------------------------------------------------------------
+3. TABLE 1 — MAX SOUND BIT MAP (16 PACKED BYTES, MANUAL PAGE 41)
+--------------------------------------------------------------------------------
+
+Bits are packed contiguously LSB-first starting at Byte 0, Bit 0.
+
+       MS BIT                                                LS BIT
+BYTE   Bit 7   Bit 6   Bit 5   Bit 4   Bit 3   Bit 2   Bit 1   Bit 0
+----   -----   -----   -----   -----   -----   -----   -----   -----
+ 0      B1      B0      A5      A4      A3      A2      A1      A0
+ 1      D0      C3      C2      C1      C0      B4      B3      B2
+ 2      F0      E3      E2      E1      E0      D3      D2      D1
+ 3      H0      G3      G2      G1      G0      F3      F2      F1
+ 4      I4      I3      I2      I1      I0      H3      H2      H1
+ 5      K2      K1      K0      J3      J2      J1      J0      I5
+ 6      M0      L4      L3      L2      L1      L0      K4      K3
+ 7      N1      N0      M6      M5      M4      M3      M2      M1
+ 8      O3      O2      O1      O0      N5      N4      N3      N2
+ 9      Q3      Q2      Q1      Q0      P3      P2      P1      P0
+ A      S3      S2      S1      S0      R3      R2      R1      R0
+ B      U1      U0      T5      T4      T3      T2      T1      T0
+ C      W1      W0      V3      V2      V1      V0      U3      U2
+ D      Y1      Y0      X3      X2      X1      X0      W3      W2
+ E      -       Z4      Z3      Z2      Z1      Z0      Y3      Y2
+ F      -       -       ZB      ZA      Z9      Z8      Z7      Z6
+
+POT BITS / RESOLUTION (Bit offsets measured from Byte 0 Bit 0 = bit 0):
+  Sym  Param  Name                 Bits  Bit Offset   Byte / Bit Location
+  ---  -----  -------------------  ----  ----------   --------------------------
+  A    #02    OSC FREQ              6      0 ..   5   Byte 0: b0..b5
+  B    #03    FINE                  5      6 ..  10   Byte 0: b6..b7, Byte 1: b0..b2
+  C    #04    GLIDE                 4     11 ..  14   Byte 1: b3..b6
+  D    #06    OSC ENV AMOUNT        4     15 ..  18   Byte 1: b7,     Byte 2: b0..b2
+  E    #08    OSC ENV ATTACK        4     19 ..  22   Byte 2: b3..b6
+  F    #09    OSC ENV DECAY         4     23 ..  26   Byte 2: b7,     Byte 3: b0..b2
+  G    #10    OSC ENV SUSTAIN       4     27 ..  30   Byte 3: b3..b6
+  H    #11    OSC ENV RELEASE       4     31 ..  34   Byte 3: b7,     Byte 4: b0..b2
+  I    #15    PULSE WIDTH           6     35 ..  40   Byte 4: b3..b7, Byte 5: b0
+  J    #17    LFO FREQ              4     41 ..  44   Byte 5: b1..b4
+  K    #18    LFO AMOUNT            5     45 ..  49   Byte 5: b5..b7, Byte 6: b0..b1
+  L    #20    MIXER                 5     50 ..  54   Byte 6: b2..b6
+  M    #21    FILTER CUTOFF         7     55 ..  61   Byte 6: b7,     Byte 7: b0..b5
+  N    #22    RESONANCE             6     62 ..  67   Byte 7: b6..b7, Byte 8: b0..b3
+  O    #23    FIL ENV AMT           4     68 ..  71   Byte 8: b4..b7
+  P    #25    FIL ENV ATTACK        4     72 ..  75   Byte 9: b0..b3
+  Q    #26    FIL ENV DECAY         4     76 ..  79   Byte 9: b4..b7
+  R    #27    FIL ENV SUSTAIN       4     80 ..  83   Byte A: b0..b3
+  S    #28    FIL ENV RELEASE       4     84 ..  87   Byte A: b4..b7
+  T    #31    OSC TRI AMOUNT        6     88 ..  93   Byte B: b0..b5
+  U    #36    VOICE VOLUME          4     94 ..  97   Byte B: b6..b7, Byte C: b0..b1
+  V    #32    AMP ENV ATTACK        4     98 .. 101   Byte C: b2..b5
+  W    #33    AMP ENV DECAY         4    102 .. 105   Byte C: b6..b7, Byte D: b0..b1
+  X    #34    AMP ENV SUSTAIN       4    106 .. 109   Byte D: b2..b5
+  Y    #35    AMP ENV RELEASE       4    110 .. 113   Byte D: b6..b7, Byte E: b0..b1
+
+SWITCH BITS (Bytes E and F):
+  Sym  Param  Name                 Bit Offset   Byte / Bit   Notes
+  ---  -----  -------------------  ----------   ----------   -------------------
+  Z0   #12    OSC SAW                 114       Byte E: b2   1 = On
+  Z1   #13    OSC TRI                 115       Byte E: b3   1 = On
+  Z2   #14    OSC PULSE               116       Byte E: b4   1 = On
+  Z3   #07    OSC ENV INVERT          117       Byte E: b5   0 = Normal, 1 = Inv
+  Z4   #24    FIL ENV INVERT          118       Byte E: b6   0 = Normal, 1 = Inv
+  -    (--)   (unused; Six-Trak Z5)   119       Byte E: b7   0 on MAX (UNISON)
+  Z6   #19    LFO SHAPE (1=TRI)       120       Byte F: b0   1 = Tri, 0 = Square
+  Z7   #05    LFO OSC                 121       Byte F: b1   1 = On
+  Z8   #16    LFO PULSE               122       Byte F: b2   1 = On
+  Z9   #29    LFO FILTER              123       Byte F: b3   1 = On
+  ZA   #30    FIL HALF                124       Byte F: b4   Mutually exclusive
+  ZB   #30    FIL FULL                125       Byte F: b5   with ZA (Off=00)
+  -    (--)   (unused)              126..127    Byte F: b6..b7  0
+
+
+--------------------------------------------------------------------------------
+4. TABLE 2 — MAX PARAMETER TABLE &amp; CC FORMAT (MANUAL PAGES 26-33 &amp; 42)
+--------------------------------------------------------------------------------
+
+All CC parameter data for #02-#36 is left-justified in the 7-bit data byte
+(value 0-127):  cc_byte = (param_value &lt;&lt; (7 - bits)) &amp; 0x7F.
+(Parameter #01 MOD WHEEL is right-justified in the 5 LSBs.)
+
+Dec Hex  Function                 Bits  Range   CC Format   Shift  Map  Notes
+--- ---  -----------------------  ----  ------  ----------  -----  ---  --------
+ 01 01H  MOD WHEEL                 5    0-31    000m mmmm   &lt;&lt; 0   --   Right-justified; adds to #18
+
+OSCILLATOR
+ 02 02H  OSC COARSE FREQUENCY      6    0-48    0FFF FFFx   &lt;&lt; 1   A    Semitones (00,12,24=Mid C,36,48)
+ 03 03H  OSC FINE FREQUENCY        5    0-31    0fff ffxx   &lt;&lt; 2   B    32 = 1 semitone
+ 04 04H  OSC GLIDE RATE            4    0-15    0ggg gxxx   &lt;&lt; 3   C    0=off, 15=max (~10s / 4 oct)
+ 05 05H  OSC LFO                   1    0-1     0Lxx xxxx   &lt;&lt; 6   Z7   0=Off, 1=On (vibrato/trill)
+ 06 06H  OSC ENVELOPE AMOUNT       4    0-15    0aaa axxx   &lt;&lt; 3   D    Depth of osc pitch env mod
+ 07 07H  OSC ENV INVERT            1    0-1     0ixx xxxx   &lt;&lt; 6   Z3   0=Normal (sharp), 1=Invert (flat)
+ 08 08H  OSC ENV ATTACK            4    0-15    0aaa axxx   &lt;&lt; 3   E    8 ≈ 1s, 15 ≈ 11s
+ 09 09H  OSC ENV DECAY             4    0-15    0ddd dxxx   &lt;&lt; 3   F    8 ≈ 1s, 15 ≈ 11s
+ 10 0AH  OSC ENV SUSTAIN           4    0-15    0sss sxxx   &lt;&lt; 3   G    Sustain level (0-15)
+ 11 0BH  OSC ENV RELEASE           4    0-15    0rrr rxxx   &lt;&lt; 3   H    Release time (0-15)
+ 12 0CH  OSC SAWTOOTH WAVE         1    0-1     0sxx xxxx   &lt;&lt; 6   Z0   0=Off, 1=On
+ 13 0DH  OSC TRIANGLE WAVE         1    0-1     0txx xxxx   &lt;&lt; 6   Z1   0=Off, 1=On
+ 14 0EH  OSC PULSE WAVE            1    0-1     0pxx xxxx   &lt;&lt; 6   Z2   0=Off, 1=On
+ 15 0FH  OSC PULSE WIDTH           6    0-63    0ppp pppx   &lt;&lt; 1   I    01=1%, 15=25%, 31=50% sq, 63=99%
+ 16 10H  OSC PULSE LFO-MOD         1    0-1     0Lxx xxxx   &lt;&lt; 6   Z8   0=Off, 1=On (PWM)
+
+LFO
+ 17 11H  LFO FREQUENCY             4    0-15    0FFF Fxxx   &lt;&lt; 3   J    ~0.25 Hz to 20 Hz
+ 18 12H  LFO PROG AMOUNT           5    0-31    0aaa aaxx   &lt;&lt; 2   K    Programmed depth (indep. of wheel)
+ 19 13H  LFO TRI/SQUARE WAVE       1    0-1     0wxx xxxx   &lt;&lt; 6   Z6   0=Triangle, 1=Square (SysEx Z6: 1=Tri)
+
+FILTER
+ 20 14H  OSC/NOISE MIXER           5    0-31    0mmm mmxx   &lt;&lt; 2   L    00=Max Osc, 15=Even, 31=Max Noise
+ 21 15H  FILT CUTOFF FREQUENCY     7    0-127   0FFF FFFF   &lt;&lt; 0   M    24 dB/oct (4-pole) low-pass
+ 22 16H  FILT RESONANCE            6    0-63    0rrr rrrx   &lt;&lt; 1   N    ~43 = approx. self-oscillation
+ 23 17H  FILT ENVELOPE AMOUNT      4    0-15    0aaa axxx   &lt;&lt; 3   O    0 = no envelope modulation
+ 24 18H  FILT ENV INVERT           1    0-1     0ixx xxxx   &lt;&lt; 6   Z4   0=Normal, 1=Invert
+ 25 19H  FILT ENV ATTACK           4    0-15    0aaa axxx   &lt;&lt; 3   P    8 ≈ 1s, 15 ≈ 11s
+ 26 1AH  FILT ENV DECAY            4    0-15    0ddd dxxx   &lt;&lt; 3   Q    8 ≈ 1s, 15 ≈ 11s
+ 27 1BH  FILT ENV SUSTAIN          4    0-15    0sss sxxx   &lt;&lt; 3   R    Sustain level (0-15)
+ 28 1CH  FILT ENV RELEASE          4    0-15    0rrr rxxx   &lt;&lt; 3   S    Release time (0-15)
+ 29 1DH  FILT LFO-MOD              1    0-1     0Lxx xxxx   &lt;&lt; 6   Z9   0=Off, 1=On
+ 30 1EH  FILT KEYBOARD AMOUNT      2    0-2     0kkx xxxx   &lt;&lt; 5   ZA/B 0=Off, 1=Half (ZA), 2=Full (ZB)
+ 31 1FH  FILT-OSC TRI MOD AMT      6    0-63    0rrr rrrx   &lt;&lt; 1   T    Audio-rate FM (ring/bell); works even
+                                                                        when #13 OSC TRIANGLE is off
+
+AMPLIFIER
+ 32 20H  AMP ATTACK                4    0-15    0aaa axxx   &lt;&lt; 3   V    8 ≈ 1s, 15 ≈ 11s
+ 33 21H  AMP DECAY                 4    0-15    0ddd dxxx   &lt;&lt; 3   W    8 ≈ 1s, 15 ≈ 11s
+ 34 22H  AMP SUSTAIN               4    0-15    0sss sxxx   &lt;&lt; 3   X    Sustain level (0-15)
+ 35 23H  AMP RELEASE               4    0-15    0rrr rxxx   &lt;&lt; 3   Y    Release time (0-15)
+ 36 24H  VOICE VOLUME              4    0-15    0vvv vxxx   &lt;&lt; 3   U    Programmable level (15 = max SNR)
+
+
+--------------------------------------------------------------------------------
+5. BASIC SOUND PRESETS &amp; FRONT-PANEL CODED MIDI FUNCTIONS
+--------------------------------------------------------------------------------
+
+Basic Sound #1 (Erase, SOUND SELECT 37) — All parameters 0 except:
+  #12 OSC SAWTOOTH   = 1 (On)
+  #21 FILT CUTOFF    = 127
+  #30 FILT KEYBOARD  = 2 (Full)
+  #34 AMP SUSTAIN    = 15
+  #36 VOICE VOLUME   = 15
+  (Note: The web editor sets #02 COARSE FREQ = 24 / Middle C for Init Saw.)
+
+Basic Sound #2 (Erase, SOUND SELECT 38) — Same as #1 except:
+  #12 OSC SAWTOOTH   = 0 (Off)
+  #14 OSC PULSE WAVE = 1 (On)
+  #15 OSC PULSE WIDTH= 31 (50% square wave)
+
+Useful MAX Front-Panel Coded MIDI Functions:
+  Press Erase (blinks) -&gt; enter 2-digit code on SOUND SELECT -&gt; press Erase.
+
+  01-16 : Set Basic MIDI Channel (default 03; max 11 in Mode 4)
+  20    : Mode 1 — Omni On / Mono Off (power-up default)
+  21    : Mode 3 — Omni Off / Mono Off (Basic Channel only)
+  22    : Mode 4 — Omni Off / Mono On (6 voices on channels N .. N+5)
+  24/25 : Disable / Enable MIDI Sound (Program) Changes (enabled at power-up)
+  26/27 : Disable / Enable External Pitch &amp; Mod Wheels  (enabled at power-up)
+  28    : Dump Current Sound (transmits 37-byte SysEx Sound Dump to MIDI OUT)
+  29    : Dump 100 Sounds    (transmits sounds 00-99 to MIDI OUT)
+  30    : Dump Songs         (transmits Song 1 &amp; Song 2, P=127)
+  31/32 : Local Control On / Off
+  33/34 : Disable / Enable MIDI Parameter Changes (CC)  (disabled at power-up)
+  35/36 : Disable / Enable External Keyboard Velocity   (disabled at power-up)
+  37/38 : Select Basic Sound #1 (Saw) / Basic Sound #2 (Pulse)
+================================================================================
+</pre>
+</body>
+
+</html>
