@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sequential Circuits MAX — MIDI Voice Editor</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="chassis">
+    <!-- ================= TOP BRAND & MIDI CONNECTION BAR ================= -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">SCI</div>
+        <div class="brand-text">
+          <h1>SEQUENTIAL CIRCUITS <span class="accent">MAX</span></h1>
+          <p class="subtitle">6-Voice Analog Synthesizer &middot; MIDI SysEx &amp; CC Editor</p>
+        </div>
+      </div>
+
+      <div class="midi-bar">
+        <div class="control-group">
+          <label for="midi-in">MIDI In</label>
+          <select id="midi-in" title="Connect to MAX MIDI OUT (for Fetch / Dump Receive)">
+            <option value="">— No MIDI In —</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <label for="midi-out">MIDI Out</label>
+          <select id="midi-out" title="Connect to MAX MIDI IN">
+            <option value="">— No MIDI Out —</option>
+          </select>
+        </div>
+
+        <div class="control-group compact">
+          <label for="midi-channel">Ch</label>
+          <select id="midi-channel" title="MIDI Basic Channel (MAX defaults to Channel 3 on power-up)">
+          </select>
+        </div>
+
+        <button id="btn-refresh-midi" class="btn btn-subtle" title="Re-scan MIDI ports">
+          Refresh
+        </button>
+
+        <div id="midi-status" class="status-pill status-warn" title="Web MIDI status">
+          <span class="led"></span>
+          <span class="status-text">Initializing MIDI…</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Web MIDI fallback / info banner -->
+    <div id="midi-banner" class="banner hidden" role="alert"></div>
+
+    <!-- ================= PRESET & TRANSMISSION TOOLBAR ================= -->
+    <section class="toolbar" aria-label="Preset and Transmission Controls">
+      <div class="toolbar-left">
+        <div class="led-display" aria-live="polite">
+          <span class="led-digits" id="led-preset-num">80</span>
+          <span class="led-badge ram" id="led-preset-type">RAM</span>
+        </div>
+
+        <div class="control-group">
+          <label for="preset-select">Preset (00–99)</label>
+          <select id="preset-select" title="Select preset to edit (00–79 ROM read-only, 80–99 RAM writable)">
+          </select>
+        </div>
+
+        <button id="btn-fetch" class="btn btn-secondary" title="Request this preset from MAX via SysEx (F0 01 00 P F7)">
+          Fetch
+        </button>
+
+        <button id="btn-select-max" class="btn btn-subtle" title="Send MIDI Program Change to select this preset on MAX">
+          Select on MAX
+        </button>
+
+        <div class="divider"></div>
+
+        <div class="control-group" id="ram-slot-group">
+          <label for="ram-slot-select">Dump RAM Slot</label>
+          <select id="ram-slot-select" title="Destination RAM slot (80–99) for SysEx SEND">
+          </select>
+        </div>
+      </div>
+
+      <div class="toolbar-right">
+        <label class="live-toggle" for="chk-send-every" title="Send MIDI CC Parameter Change on every slider or switch move">
+          <input type="checkbox" id="chk-send-every" />
+          <span class="live-indicator"></span>
+          <span>Send every slider change</span>
+        </label>
+
+        <button id="btn-send" class="btn btn-primary" title="Send full 37-byte SysEx Sound Dump to RAM slot 80–99 and select it on MAX">
+          <span class="btn-led"></span>
+          SEND
+        </button>
+      </div>
+    </section>
+
+    <!-- ================= UTILITY STRIP ================= -->
+    <section class="utility-strip" aria-label="Patch Utilities">
+      <div class="utility-group">
+        <button id="btn-push-ccs" class="btn btn-mini" title="Send all 35 parameters as MIDI CCs to MAX Scratchpad (does not overwrite RAM)">
+          Push All CCs
+        </button>
+        <button id="btn-enable-midi" class="btn btn-mini" title="Send Enable All MIDI Send/Receives SysEx (F0 01 7E F7) so MAX accepts parameter changes">
+          Enable MIDI (7E)
+        </button>
+        <button id="btn-test-note" class="btn btn-mini btn-audition" title="Hold or click to play Middle C (C4) on MAX">
+          &#9834; Audition C4
+        </button>
+      </div>
+
+      <div class="utility-group">
+        <button id="btn-init-saw" class="btn btn-mini" title="Load Basic Sound #1 (Unfiltered Sawtooth)">
+          Init Saw
+        </button>
+        <button id="btn-init-pulse" class="btn btn-mini" title="Load Basic Sound #2 (50% Pulse / Square)">
+          Init Pulse
+        </button>
+        <button id="btn-randomize" class="btn btn-mini" title="Generate a musical random patch">
+          Randomize
+        </button>
+        <button id="btn-import-syx" class="btn btn-mini" title="Load a 37-byte MAX or Six-Trak .syx patch file">
+          Import .syx
+        </button>
+        <button id="btn-export-syx" class="btn btn-mini" title="Download current patch as a 37-byte .syx file">
+          Export .syx
+        </button>
+        <input type="file" id="file-import-syx" accept=".syx,.bin,application/octet-stream" class="hidden" />
+      </div>
+
+      <div class="toast-slot" id="action-status" aria-live="polite">
+        Ready &middot; Basic Sound #1 loaded
+      </div>
+    </section>
+
+    <!-- ================= SYNTHESIZER VOICE PANEL ================= -->
+    <main class="synth-grid">
+      <!-- OSCILLATOR MODULE -->
+      <section class="module module-osc" aria-labelledby="mod-osc-title">
+        <div class="module-header">
+          <h2 id="mod-osc-title">OSCILLATOR</h2>
+          <span class="module-tag">PARAMS #02–#16</span>
+        </div>
+
+        <div class="module-body osc-layout">
+          <div class="subpanel">
+            <h3 class="subpanel-title">Pitch &amp; Waveforms</h3>
+            <div class="param-list" data-section="oscillator" data-group="pitch"></div>
+            <div class="switch-row" data-section="oscillator" data-group="waves-toggles"></div>
+            <div class="param-list" data-section="oscillator" data-group="waves-sliders"></div>
+            <div class="switch-row" data-section="oscillator" data-group="mod"></div>
+          </div>
+
+          <div class="subpanel">
+            <div class="subpanel-header">
+              <h3 class="subpanel-title">Oscillator Envelope</h3>
+              <svg class="env-preview" id="env-svg-osc" viewBox="0 0 180 44" aria-hidden="true"></svg>
+            </div>
+            <div class="param-list" data-section="oscillator" data-group="env"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- LFO MODULE -->
+      <section class="module module-lfo" aria-labelledby="mod-lfo-title">
+        <div class="module-header">
+          <h2 id="mod-lfo-title">LFO</h2>
+          <span class="module-tag">PARAMS #17–#19</span>
+        </div>
+
+        <div class="module-body">
+          <div class="subpanel">
+            <h3 class="subpanel-title">Low-Frequency Oscillator</h3>
+            <div class="param-list" data-section="lfo" data-group="main"></div>
+            <p class="module-note">
+              LFO routes via <strong>Osc Freq LFO</strong> (#05), <strong>PW LFO</strong> (#16), and <strong>Filter LFO</strong> (#29). External Mod Wheel adds to Prog Amount.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- FILTER MODULE -->
+      <section class="module module-filter" aria-labelledby="mod-filter-title">
+        <div class="module-header">
+          <h2 id="mod-filter-title">FILTER &amp; MIXER</h2>
+          <span class="module-tag">PARAMS #20–#31</span>
+        </div>
+
+        <div class="module-body filter-layout">
+          <div class="subpanel">
+            <h3 class="subpanel-title">Mixer &amp; 24dB/Oct Low-Pass</h3>
+            <div class="param-list" data-section="filter" data-group="core"></div>
+            <div class="param-list compact-gap" data-section="filter" data-group="mod"></div>
+          </div>
+
+          <div class="subpanel">
+            <div class="subpanel-header">
+              <h3 class="subpanel-title">Filter Envelope</h3>
+              <svg class="env-preview" id="env-svg-filter" viewBox="0 0 180 44" aria-hidden="true"></svg>
+            </div>
+            <div class="param-list" data-section="filter" data-group="env"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- AMPLIFIER MODULE -->
+      <section class="module module-amp" aria-labelledby="mod-amp-title">
+        <div class="module-header">
+          <h2 id="mod-amp-title">AMPLIFIER</h2>
+          <span class="module-tag">PARAMS #32–#36</span>
+        </div>
+
+        <div class="module-body">
+          <div class="subpanel">
+            <div class="subpanel-header">
+              <h3 class="subpanel-title">VCA Envelope &amp; Output</h3>
+              <svg class="env-preview" id="env-svg-amp" viewBox="0 0 180 44" aria-hidden="true"></svg>
+            </div>
+            <div class="param-list" data-section="amplifier" data-group="env"></div>
+            <div class="amp-divider"></div>
+            <div class="param-list" data-section="amplifier" data-group="output"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ================= SYSEX INSPECTOR & MIDI MONITOR ================= -->
+    <details class="monitor-drawer" id="monitor-drawer">
+      <summary>
+        <span>SysEx Inspector &amp; MIDI Activity Log</span>
+        <span class="monitor-summary-right">
+          <span id="sysex-byte-count">37 bytes</span>
+        </span>
+      </summary>
+      <div class="monitor-content">
+        <div class="sysex-box">
+          <div class="sysex-box-header">
+            <span>Current Patch SysEx Dump (MAX ID <code>08H</code> &middot; RAM Slot <code id="sysex-slot-label">80</code>)</span>
+            <button id="btn-copy-sysex" class="btn btn-mini">Copy Hex</button>
+          </div>
+          <code id="sysex-hex-preview" class="hex-preview"></code>
+        </div>
+        <div class="log-box">
+          <div class="log-box-header">
+            <span>MIDI Traffic</span>
+            <button id="btn-clear-log" class="btn btn-mini">Clear</button>
+          </div>
+          <div id="midi-log" class="midi-log" role="log" aria-live="off"></div>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
