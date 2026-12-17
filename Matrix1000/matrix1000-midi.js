@@ -283,12 +283,16 @@ export function normalizeHardwareName(str) {
 }
 
 /**
- * Decode 8 bytes of Matrix-1000 6-bit ASCII name (also tolerates 7-bit ASCII).
+ * Decode 8 bytes of Matrix-1000 6-bit ASCII name (also tolerates 7-bit ASCII and 0x00 blank bytes).
  */
 export function decodeHardwareName(bytes) {
   let out = '';
   for (let i = 0; i < 8; i++) {
     const c = (bytes[i] ?? 0x20) & 0x3F;
+    if (c === 0x00) {
+      out += ' ';
+      continue;
+    }
     const ascii = c < 0x20 ? (c | 0x40) : c;
     out += ascii >= 0x20 && ascii <= 0x5F ? String.fromCharCode(ascii) : ' ';
   }
@@ -406,7 +410,7 @@ export function clonePatch(patch) {
     };
   });
   return {
-    name: typeof patch?.name === 'string' ? patch.name.slice(0, 8) : '',
+    name: typeof patch?.name === 'string' ? patch.name.slice(0, 40) : '',
     params,
     mods,
   };

@@ -193,8 +193,8 @@ export function createKeyboardController({
       if (!enabled) releaseAll(false);
       setStatus(
         enabled
-          ? `Keyboard play ON (/ = ${midiNoteName(getBaseNote())}, [ / ] octave, Esc panic)`
-          : 'Keyboard play OFF'
+          ? `Qwerty Play ON (/ = ${midiNoteName(getBaseNote())}, [ / ] octave, Esc panic)`
+          : 'Qwerty Play OFF'
       );
     });
     btnOctDown.addEventListener('click', () => shiftOctave(-1));

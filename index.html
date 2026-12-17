@@ -1,18 +1,42 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>WebMidiEditors</title>
-    <link rel="stylesheet" href="Max/styles.css" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Web MIDI Editors</title>
+  <link rel="stylesheet" href="common/styles.css" />
 </head>
-
 <body>
-    <pre style="font-size:200%">
-        <a href="./Max/">Patch Editor for Sequential Circuits Max</a>
-        <a href="./Matrix1000/">Patch Editor for Oberheim Matrix-1000</a>
-    </pre>
-</body>
+  <div class="chassis chassis-narrow">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">MIDI</div>
+        <div class="brand-text">
+          <h1>WEB MIDI <span class="accent">EDITORS</span></h1>
+          <p class="subtitle">Browser-Based SysEx Voice &amp; Bank Editors</p>
+        </div>
+      </div>
+    </header>
 
+    <main class="launcher-body">
+      <a class="btn btn-secondary launcher-link" href="./Max/" target="webmidi-editor-max">
+        <span class="brand-badge" aria-hidden="true">MAX</span>
+        <span class="launcher-link-text">
+          <span class="launcher-link-title">Sequential Circuits MAX</span>
+          <span class="launcher-link-sub">6-Voice Analog Synth &middot; 35 Parameters &middot; 19-Slot RAM Bank</span>
+        </span>
+        <span class="launcher-link-go">Open &rarr;</span>
+      </a>
+
+      <a class="btn btn-secondary launcher-link" href="./Matrix1000/" target="webmidi-editor-matrix1000">
+        <span class="brand-badge" aria-hidden="true">M1K</span>
+        <span class="launcher-link-text">
+          <span class="launcher-link-title">Oberheim Matrix-1000</span>
+          <span class="launcher-link-sub">6-Voice Analog Module &middot; Core + Deep Dive &middot; 10-Bus Mod Matrix</span>
+        </span>
+        <span class="launcher-link-go">Open &rarr;</span>
+      </a>
+    </main>
+  </div>
+</body>
 </html>

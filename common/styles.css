@@ -158,15 +158,17 @@ html, body {
 }
 
 .control-group select:focus,
-.hw-name-input:focus {
+.hw-name-input:focus,
+.patch-name-input:focus {
   outline: none;
   border-color: var(--sci-amber);
   box-shadow: 0 0 0 2px rgba(255, 159, 36, 0.2);
 }
 
-.hw-name-input {
+.hw-name-input,
+.patch-name-input {
   height: 30px;
-  width: 104px;
+  width: 152px;
   padding: 0 8px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
@@ -174,9 +176,8 @@ html, body {
   color: var(--sci-amber);
   font-family: var(--font-mono);
   font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .status-pill {
@@ -287,6 +288,94 @@ html, body {
   border: 1px solid rgba(255, 159, 36, 0.45);
 }
 
+.led-badge.scr {
+  background: rgba(72, 184, 240, 0.16);
+  color: var(--sci-cyan);
+  border: 1px solid rgba(72, 184, 240, 0.45);
+}
+
+.origin-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: #0d0f14;
+  min-width: 170px;
+}
+
+.origin-prefix {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.origin-label {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.origin-dirty {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--sci-amber);
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgba(255, 159, 36, 0.14);
+  border: 1px solid rgba(255, 159, 36, 0.4);
+}
+
+.bank-reserved-note {
+  padding: 5px 10px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  background: #0d0f13;
+  border-top: 1px dashed var(--border-subtle);
+  text-align: center;
+}
+
+.dialog-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.dialog-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.modal-footer-split {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-subtle);
+  background: #12141a;
+}
+
+.modal-footer-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .divider {
   width: 1px;
   height: 32px;
@@ -312,6 +401,7 @@ html, body {
   color: var(--text-primary);
   font-size: 12px;
   font-weight: 600;
+  text-decoration: none;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -861,15 +951,14 @@ html, body {
 }
 
 .bank-slot-tools {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  display: flex;
   gap: 4px;
   padding: 7px 10px;
   border-top: 1px solid var(--border-subtle);
   background: #14171d;
 }
 
-.bank-slot-tools .btn-mini { padding: 0 4px; }
+.bank-slot-tools .btn-mini { flex: 1; padding: 0 4px; }
 
 .bank-file-actions {
   padding: 8px 10px 10px;
@@ -1731,6 +1820,58 @@ input[type="range"].max-slider::-moz-range-thumb {
   padding: 12px 16px;
   border-top: 1px solid var(--border-subtle);
   background: #12141a;
+}
+
+/* ==================== LAUNCHER INDEX PAGE ==================== */
+.chassis-narrow {
+  max-width: 620px;
+  margin-top: 32px;
+}
+
+.launcher-body {
+  padding: 20px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.launcher-link {
+  height: auto;
+  padding: 12px 14px;
+  justify-content: flex-start;
+  gap: 14px;
+  text-align: left;
+}
+
+.launcher-link:hover {
+  border-color: var(--sci-amber);
+}
+
+.launcher-link-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+}
+
+.launcher-link-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.launcher-link-sub {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.launcher-link-go {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--sci-amber);
 }
 
 /* ==================== RESPONSIVE ==================== */

@@ -1,5 +1,6 @@
 /**
- * Sequential Circuits MAX — 20-Slot RAM Bank (80–99) Store, Archive & File I/O
+ * Sequential Circuits MAX — 19-Slot User RAM Bank (80–98) Store, Archive & File I/O
+ * Slot #99 is reserved as the live Scratchpad slot for instant atomic SysEx auditioning.
  */
 
 import {
@@ -29,11 +30,13 @@ export {
 };
 
 export const RAM_SLOT_MIN = 80;
-export const RAM_SLOT_MAX = 99;
-export const RAM_SLOT_COUNT = 20;
+export const RAM_SLOT_MAX = 98;       // 19 user RAM slots (80–98)
+export const RAM_SLOT_COUNT = 19;
+export const SCRATCH_RAM_SLOT = 99;   // Reserved MAX RAM slot for live Scratchpad
 
 const WORKING_BANK_KEY = 'sci-max-working-bank-v1';
 const ARCHIVE_BANKS_KEY = 'sci-max-bank-archive-v1';
+const SCRATCH_STATE_KEY = 'sci-max-scratch-v1';
 const handleStore = createHandleStore('sci-max-fs-handles-v1');
 
 export function sanitizeFilename(name) {
@@ -132,6 +135,36 @@ export function saveWorkingBank(bank) {
   }
 }
 
+export function loadScratchState() {
+  try {
+    const raw = localStorage.getItem(SCRATCH_STATE_KEY);
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    if (!obj || !obj.patch) return null;
+    return {
+      patch: cloneParams(obj.patch),
+      cleanPatch: cloneParams(obj.cleanPatch || obj.patch),
+      patchName: typeof obj.patchName === 'string' ? obj.patchName.slice(0, 40) : '',
+      cleanPatchName: typeof obj.cleanPatchName === 'string' ? obj.cleanPatchName.slice(0, 40) : '',
+      origin: obj.origin || { kind: 'init', label: 'Init Saw', slot: null },
+      dirty: Boolean(obj.dirty),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveScratchState({ patch, cleanPatch, patchName = '', cleanPatchName = '', origin, dirty }) {
+  try {
+    localStorage.setItem(
+      SCRATCH_STATE_KEY,
+      JSON.stringify({ patch, cleanPatch, patchName, cleanPatchName, origin, dirty })
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function loadArchiveBanks() {
   try {
     const raw = localStorage.getItem(ARCHIVE_BANKS_KEY);
@@ -202,6 +235,9 @@ export function parseBankJson(text) {
   return normalizeBank(parsed);
 }
 
+/**
+ * Encode user RAM slots 80..98 into a concatenated 703-byte .syx bank (19 x 37 bytes).
+ */
 export function encodeBankSysEx(bank) {
   const out = new Uint8Array(RAM_SLOT_COUNT * MAX_SYSEX_LENGTH);
   for (let i = 0; i < RAM_SLOT_COUNT; i++) {

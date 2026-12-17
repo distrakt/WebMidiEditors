@@ -36,8 +36,7 @@
 
         <div class="control-group compact">
           <label for="midi-channel">Ch</label>
-          <select id="midi-channel" title="MIDI Basic Channel (Matrix-1000 defaults to Channel 1 / OMNI)">
-          </select>
+          <select id="midi-channel" title="MIDI Basic Channel (Matrix-1000 defaults to Channel 1 / OMNI)"></select>
         </div>
 
         <button id="btn-refresh-midi" class="btn btn-subtle" title="Re-scan MIDI ports">
@@ -54,10 +53,10 @@
     <!-- Web MIDI fallback / info banner -->
     <div id="midi-banner" class="banner hidden" role="alert"></div>
 
-    <!-- ================= PRESET & TRANSMISSION TOOLBAR ================= -->
-    <section class="toolbar" aria-label="Preset and Transmission Controls">
+    <!-- ================= UNIFIED SCRATCH & STORE TOOLBAR ================= -->
+    <section class="toolbar" aria-label="Scratch Buffer and Store Controls">
       <div class="toolbar-left">
-        <button id="btn-toggle-sidebar" class="btn btn-subtle" title="Show/hide 20-slot RAM Bank sidebar" aria-pressed="true">
+        <button id="btn-toggle-sidebar" class="btn btn-subtle" title="Show/hide 20-slot RAM Group sidebar" aria-pressed="true">
           &#9776; Bank
         </button>
 
@@ -66,53 +65,41 @@
           <span class="led-badge ram" id="led-preset-type">RAM</span>
         </div>
 
-        <div class="control-group compact">
-          <label for="bank-select">Bank (0–9)</label>
-          <select id="bank-select" title="Banks 0–1 are writable RAM (000–199); Banks 2–9 are permanent ROM (200–999)">
-          </select>
-        </div>
-
-        <div class="control-group compact">
-          <label for="patch-select">Patch (00–99)</label>
-          <select id="patch-select" title="Patch number within the selected bank (00–99)">
-          </select>
+        <div class="origin-pill" title="Where the current scratch buffer was loaded from (edits stay in scratch until you Store)">
+          <span class="origin-prefix">From</span>
+          <span class="origin-label" id="origin-label">RAM #000 · INIT SAW</span>
+          <span class="origin-dirty hidden" id="origin-dirty">&#9679; Edited</span>
         </div>
 
         <div class="control-group">
-          <label for="hw-name-input">Patch Name (8ch)</label>
+          <label for="hw-name-input">Patch Name</label>
           <input
             type="text"
             id="hw-name-input"
-            class="hw-name-input"
-            maxlength="8"
-            placeholder="INIT SAW"
-            title="8-character uppercase name stored inside the Matrix-1000 patch"
+            class="patch-name-input"
+            maxlength="40"
+            placeholder="Untitled"
+            title="Patch name (saved in your bank file; Matrix-1000 hardware RAM does not retain patch names)"
           />
         </div>
 
-        <button id="btn-fetch" class="btn btn-secondary" title="Request this patch from Matrix-1000 via SysEx (0AH Bank + 04H Request)">
-          Fetch
-        </button>
-
-        <button id="btn-select-hw" class="btn btn-subtle" title="Select this Bank & Patch on Matrix-1000">
-          Select
+        <button id="btn-fetch-from" class="btn btn-secondary" title="Fetch any patch (000–999) or Edit Buffer from Matrix-1000 into Scratch">
+          Fetch…
         </button>
       </div>
 
       <div class="toolbar-right">
-        <label class="live-toggle" for="chk-send-every" title="Send live Matrix-1000 Remote Parameter Edit SysEx (06H / 0BH) on every slider move">
-          <input type="checkbox" id="chk-send-every" />
-          <span class="live-indicator"></span>
-          <span>Send every slider change</span>
-        </label>
-
-        <button id="btn-send" class="btn btn-primary" title="Send full 275-byte patch directly to Matrix-1000 Edit Buffer (0DH) — audible immediately">
-          <span class="btn-led"></span>
-          SEND
+        <button id="btn-resend" class="btn btn-subtle" title="Re-send the entire 275-byte scratch buffer to Matrix-1000 Edit Buffer (0DH)">
+          Resend
         </button>
 
-        <button id="btn-store-ram" class="btn btn-secondary" title="Store current patch permanently into selected RAM slot (000–199, requires Memory Protect OFF)">
-          Store RAM
+        <button id="btn-store-origin" class="btn btn-primary" title="Store scratch buffer back to its source RAM slot on Matrix-1000 and in the bank">
+          <span class="btn-led"></span>
+          <span id="store-origin-label">Store to #000</span>
+        </button>
+
+        <button id="btn-store-to" class="btn btn-secondary" title="Choose any writable RAM slot (000–199) to store this patch into">
+          Store To…
         </button>
       </div>
     </section>
@@ -120,8 +107,8 @@
     <!-- ================= UTILITY STRIP ================= -->
     <section class="utility-strip" aria-label="Patch Utilities">
       <div class="utility-group">
-        <button id="btn-fetch-edit" class="btn btn-mini" title="Fetch current active Edit Buffer from Matrix-1000 (04H type=4)">
-          Fetch Edit Buf
+        <button id="btn-revert-scratch" class="btn btn-mini" title="Discard unsaved scratch edits and revert to the loaded patch" disabled>
+          Revert
         </button>
         <button id="btn-test-note" class="btn btn-mini btn-audition" title="Hold or click to play Middle C (C4) on Matrix-1000">
           &#9834; Audition C4
@@ -130,7 +117,7 @@
           <label class="kbd-toggle" for="chk-kbd-play" title="Play notes with computer keyboard (/;p0...1 right-to-left). [ / ] shifts octave, Esc = All Notes Off">
             <input type="checkbox" id="chk-kbd-play" checked />
             <span class="kbd-led" id="kbd-led"></span>
-            <span>Keys Play</span>
+            <span>Qwerty Play</span>
             <span class="kbd-oct" id="kbd-oct-label">C3</span>
           </label>
           <button id="btn-oct-down" class="btn btn-mini btn-oct" title="Octave down ([)">&#8722;</button>
@@ -148,20 +135,20 @@
         <button id="btn-init-pad" class="btn btn-mini" title="Lush dual-PWM Pad template">
           Init PWM Pad
         </button>
-        <button id="btn-randomize" class="btn btn-mini" title="Generate a musical random patch (guardrailed tuning &amp; levels)">
+        <button id="btn-randomize" class="btn btn-mini" title="Generate a musical random patch into Scratch">
           Randomize
         </button>
         <button id="btn-import-syx" class="btn btn-mini" title="Import a 275-byte single patch or multi-patch Matrix-1000/6 .syx file">
           Import .syx
         </button>
-        <button id="btn-export-syx" class="btn btn-mini" title="Download current patch as a 275-byte .syx file">
+        <button id="btn-export-syx" class="btn btn-mini" title="Download current scratch patch as a 275-byte .syx file">
           Export .syx
         </button>
         <input type="file" id="file-import-syx" accept=".syx,.bin,application/octet-stream" class="hidden" />
       </div>
 
       <div class="toast-slot" id="action-status" aria-live="polite">
-        Ready &middot; Init 1-Osc Saw loaded
+        Ready &middot; Live editing active
       </div>
     </section>
 
@@ -184,7 +171,7 @@
           />
           <div class="bank-range-row">
             <label for="ram-group-select">Target RAM</label>
-            <select id="ram-group-select" title="Which group of 20 RAM slots (within 000–199) Send Group / Fetch Group targets"></select>
+            <select id="ram-group-select" title="Which group of 20 RAM slots (within 000–199) Store Bank / Fetch Bank targets"></select>
           </div>
           <div class="bank-file-row">
             <span class="bank-file-pill" id="bank-file-status" title="Disk file linked to this working bank">
@@ -194,11 +181,11 @@
         </div>
 
         <div class="bank-hw-actions">
-          <button id="btn-send-bank" class="btn btn-bank-send" title="Upload all 20 slots to the target RAM group on Matrix-1000 (Memory Protect must be OFF)">
-            Send Group
+          <button id="btn-send-bank" class="btn btn-bank-send" title="Store all 20 slots to the target RAM group on Matrix-1000 (Memory Protect must be OFF)">
+            Store Bank
           </button>
           <button id="btn-fetch-bank" class="btn btn-secondary" title="Fetch all 20 slots from the target RAM group on Matrix-1000">
-            Fetch Group
+            Fetch Bank
           </button>
         </div>
 
@@ -210,10 +197,9 @@
         <div class="bank-slot-list" id="bank-slot-list" role="listbox" aria-label="20 Working RAM Slots"></div>
 
         <div class="bank-slot-tools">
-          <button id="btn-copy-slot" class="btn btn-mini" title="Copy current patch">Copy</button>
-          <button id="btn-paste-slot" class="btn btn-mini" title="Paste copied patch into selected slot" disabled>Paste</button>
-          <button id="btn-revert-slot" class="btn btn-mini" title="Revert current slot to before your last edits" disabled>Revert</button>
-          <button id="btn-clear-slot" class="btn btn-mini" title="Reset selected slot to empty">Clear</button>
+          <button id="btn-copy-slot" class="btn btn-mini" title="Copy current scratch patch">Copy</button>
+          <button id="btn-paste-slot" class="btn btn-mini" title="Paste copied patch into Scratch" disabled>Paste</button>
+          <button id="btn-clear-slot" class="btn btn-mini" title="Clear highlighted sidebar slot to empty">Clear</button>
         </div>
 
         <div class="bank-file-actions">
@@ -228,15 +214,15 @@
               Save As…
             </button>
             <button id="btn-bank-export-syx" class="btn btn-mini" title="Export all 20 slots as a 5,500-byte .syx file">
-              .syx
+              Export .syx
             </button>
           </div>
           <div class="bank-action-row">
             <button id="btn-stash-new" class="btn btn-mini btn-stash" title="Archive this group of 20 with today's date and start fresh">
-              Stash &amp; New
+              Archive &amp; New
             </button>
             <button id="btn-open-archive" class="btn btn-mini btn-archive" title="Browse archived banks or open an old bank file to audition and pull patches">
-              Borrow / Archive (<span id="archive-count">0</span>)
+              Archive (<span id="archive-count">0</span>)
             </button>
           </div>
           <input type="file" id="file-open-bank" accept=".json,.syx,.bin,application/json,application/octet-stream" class="hidden" />
@@ -336,7 +322,7 @@
           </section>
         </main>
 
-        <!-- ================= DEEP DIVE DRAWER (ALL REMAINING PARAMETERS) ================= -->
+        <!-- ================= DEEP DIVE DRAWER ================= -->
         <details class="deep-drawer" id="deep-drawer">
           <summary>
             <span>Deep Dive — 10-Bus Mod Matrix, Env 3, Ramps, Tracking Gen &amp; All Hardware Parameters</span>
@@ -359,7 +345,6 @@
               </button>
             </div>
 
-            <!-- TAB 1: MOD MATRIX -->
             <div class="deep-panel active" id="tab-modmatrix" role="tabpanel">
               <div class="mod-matrix-header">
                 <span>Path</span>
@@ -371,7 +356,6 @@
               <div id="mod-matrix-rows" class="mod-matrix-rows"></div>
             </div>
 
-            <!-- TAB 2: ENV 3 & ENV 1/2 EXTRAS -->
             <div class="deep-panel" id="tab-deep-env" role="tabpanel">
               <div class="deep-grid-2">
                 <div class="subpanel">
@@ -388,7 +372,6 @@
               </div>
             </div>
 
-            <!-- TAB 3: LFO DETAILS & RAMPS -->
             <div class="deep-panel" id="tab-deep-lfo" role="tabpanel">
               <div class="deep-grid-3">
                 <div class="subpanel">
@@ -406,7 +389,6 @@
               </div>
             </div>
 
-            <!-- TAB 4: TRACKING GEN & EXTRAS -->
             <div class="deep-panel" id="tab-deep-extra" role="tabpanel">
               <div class="deep-grid-2">
                 <div class="subpanel">
@@ -435,7 +417,7 @@
       <div class="monitor-content">
         <div class="sysex-box">
           <div class="sysex-box-header">
-            <span>Current Patch SysEx Dump (Edit Buffer <code>0DH</code> &middot; Checksum <code id="sysex-checksum">--</code>)</span>
+            <span>Scratch Patch SysEx Dump (Edit Buffer <code>0DH</code> &middot; Checksum <code id="sysex-checksum">--</code>)</span>
             <button id="btn-copy-sysex" class="btn btn-mini">Copy Hex</button>
           </div>
           <code id="sysex-hex-preview" class="hex-preview"></code>
@@ -450,6 +432,100 @@
       </div>
     </details>
   </div>
+
+  <!-- ================= STORE TO RAM DIALOG ================= -->
+  <dialog id="store-dialog" class="modal-dialog modal-compact">
+    <form method="dialog" class="modal-shell" id="store-form">
+      <div class="modal-header">
+        <div>
+          <h2>Store Patch to Matrix-1000 RAM</h2>
+          <p class="modal-subtitle">Writes to Matrix-1000 RAM (000–199) and updates the sidebar if inside your active 20-slot group.</p>
+        </div>
+      </div>
+      <div class="stash-body">
+        <div class="dialog-row-2">
+          <div class="control-group">
+            <label for="store-bank-select">RAM Bank (0–1)</label>
+            <select id="store-bank-select">
+              <option value="0">Bank 0 (000–099)</option>
+              <option value="1">Bank 1 (100–199)</option>
+            </select>
+          </div>
+          <div class="control-group">
+            <label for="store-patch-select">Patch (00–99)</label>
+            <select id="store-patch-select"></select>
+          </div>
+        </div>
+        <div class="control-group">
+          <label for="store-name-input">Patch Name</label>
+          <input type="text" id="store-name-input" class="text-input" maxlength="40" placeholder="Untitled" />
+        </div>
+        <p class="dialog-hint">Matrix-1000 hardware does not retain patch names in RAM — names are kept in your bank file. Ensure <strong>Memory Protect (Ext. Funct. #6)</strong> is OFF to store to hardware.</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-store-cancel" class="btn btn-subtle">Cancel</button>
+        <button type="submit" class="btn btn-primary">Store Patch</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ================= FETCH FROM MATRIX-1000 DIALOG ================= -->
+  <dialog id="fetch-dialog" class="modal-dialog modal-compact">
+    <div class="modal-shell">
+      <div class="modal-header">
+        <div>
+          <h2>Fetch from Matrix-1000</h2>
+          <p class="modal-subtitle">Read any ROM/RAM patch (000–999) or the live Edit Buffer into Scratch.</p>
+        </div>
+        <button type="button" id="btn-fetch-close" class="btn btn-subtle">Close</button>
+      </div>
+      <div class="stash-body">
+        <div class="dialog-row-2">
+          <div class="control-group">
+            <label for="fetch-bank-select">Bank (0–9)</label>
+            <select id="fetch-bank-select"></select>
+          </div>
+          <div class="control-group">
+            <label for="fetch-patch-select">Patch (00–99)</label>
+            <select id="fetch-patch-select"></select>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer-split">
+        <div class="modal-footer-group">
+          <button type="button" id="btn-fetch-select-only" class="btn btn-subtle" title="Select this Bank &amp; Patch on Matrix-1000 without changing Scratch">
+            Select on M-1000
+          </button>
+          <button type="button" id="btn-fetch-editbuf" class="btn btn-secondary" title="Request current active Edit Buffer (04H type=4)">
+            Fetch Edit Buf
+          </button>
+        </div>
+        <button type="button" id="btn-fetch-confirm" class="btn btn-primary">Fetch into Scratch</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ================= UNSAVED CHANGES DIALOG ================= -->
+  <dialog id="unsaved-dialog" class="modal-dialog modal-compact">
+    <div class="modal-shell">
+      <div class="modal-header">
+        <div>
+          <h2>Unsaved Scratch Changes</h2>
+        </div>
+      </div>
+      <div class="stash-body">
+        <p class="dialog-hint" data-role="unsaved-msg"></p>
+      </div>
+      <div class="modal-footer-split">
+        <button type="button" class="btn btn-danger" data-action="discard">Discard Changes</button>
+        <div class="modal-footer-group">
+          <button type="button" class="btn btn-subtle" data-action="cancel">Cancel</button>
+          <button type="button" class="btn btn-secondary" data-action="store-as">Store To…</button>
+          <button type="button" class="btn btn-primary" data-action="store-origin">Store</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
 
   <!-- ================= ARCHIVE & BORROW BANK DIALOG ================= -->
   <dialog id="bank-browser-dialog" class="modal-dialog">
@@ -505,7 +581,7 @@
     <form method="dialog" class="modal-shell" id="stash-form">
       <div class="modal-header">
         <div>
-          <h2>Stash Group &amp; Start Fresh 20</h2>
+          <h2>Archive Group &amp; Start Fresh 20</h2>
           <p class="modal-subtitle">Saves a dated snapshot to your local Bank Archive, optionally saves a backup copy to disk, and starts a fresh 20-slot batch.</p>
         </div>
       </div>
@@ -525,7 +601,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" id="btn-stash-cancel" class="btn btn-subtle">Cancel</button>
-        <button type="submit" id="btn-stash-confirm" class="btn btn-primary">Stash &amp; Start New</button>
+        <button type="submit" id="btn-stash-confirm" class="btn btn-primary">Archive &amp; Start New</button>
       </div>
     </form>
   </dialog>

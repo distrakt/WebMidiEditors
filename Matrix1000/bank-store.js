@@ -48,6 +48,7 @@ export const RAM_GROUPS = [
 
 const WORKING_BANK_KEY = 'oberheim-m1000-working-bank-v1';
 const ARCHIVE_BANKS_KEY = 'oberheim-m1000-bank-archive-v1';
+const SCRATCH_STATE_KEY = 'oberheim-m1000-scratch-v1';
 const handleStore = createHandleStore('oberheim-m1000-fs-handles-v1');
 
 export function sanitizeFilename(name) {
@@ -157,6 +158,34 @@ export function saveWorkingBank(bank) {
     return true;
   } catch {
     return false;
+  }
+}
+
+export function loadScratchState() {
+  try {
+    const raw = localStorage.getItem(SCRATCH_STATE_KEY);
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    if (!obj || !obj.patch) return null;
+    return {
+      patch: clonePatch(obj.patch),
+      cleanPatch: clonePatch(obj.cleanPatch || obj.patch),
+      origin: obj.origin || { kind: 'init', bank: null, patchNum: null, label: 'Init 1-Osc Saw' },
+      dirty: Boolean(obj.dirty),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveScratchState({ patch, cleanPatch, origin, dirty }) {
+  try {
+    localStorage.setItem(
+      SCRATCH_STATE_KEY,
+      JSON.stringify({ patch, cleanPatch, origin, dirty })
+    );
+  } catch {
+    // Ignore storage errors
   }
 }
 
