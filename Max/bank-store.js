@@ -1,11 +1,5 @@
 /**
  * Sequential Circuits MAX — 20-Slot RAM Bank (80–99) Store, Archive & File I/O
- *
- * Handles:
- *  - Persistent working bank & dated bank archives in localStorage
- *  - .maxbank.json serialization/parsing (preserving patch names & notes)
- *  - Multi-message .syx bank encoding (20 x 37 = 740 bytes) & decoding (single, 20-slot, or 100-slot)
- *  - Chrome/Edge File System Access API with IndexedDB file handle persistence
  */
 
 import {
@@ -16,6 +10,23 @@ import {
   decodeSoundDumpSysEx,
   MAX_SYSEX_LENGTH,
 } from './max-midi.js';
+import {
+  todayDateString,
+  sanitizeFilename as sharedSanitizeFilename,
+  supportsFileSystemAccess,
+  createHandleStore,
+  writeTextToHandle,
+  pickOpenBankFile as sharedPickOpen,
+  pickSaveBankFile as sharedPickSave,
+  triggerDownload,
+} from '../common/file-io.js';
+
+export {
+  todayDateString,
+  supportsFileSystemAccess,
+  writeTextToHandle,
+  triggerDownload,
+};
 
 export const RAM_SLOT_MIN = 80;
 export const RAM_SLOT_MAX = 99;
@@ -23,17 +34,16 @@ export const RAM_SLOT_COUNT = 20;
 
 const WORKING_BANK_KEY = 'sci-max-working-bank-v1';
 const ARCHIVE_BANKS_KEY = 'sci-max-bank-archive-v1';
-const FS_DB_NAME = 'sci-max-fs-handles-v1';
-const FS_STORE_NAME = 'handles';
-const FS_ACTIVE_KEY = 'active-bank-file';
+const handleStore = createHandleStore('sci-max-fs-handles-v1');
 
-export function todayDateString() {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+export function sanitizeFilename(name) {
+  return sharedSanitizeFilename(name, 'max-bank');
 }
+
+export const saveRememberedFileHandle = (h) => handleStore.save(h);
+export const loadRememberedFileHandle = () => handleStore.load();
+export const pickOpenBankFile = () => sharedPickOpen('MAX Bank (.json) or SysEx (.syx)');
+export const pickSaveBankFile = (name) => sharedPickSave(name, 'Sequential Circuits MAX Bank JSON (.json)');
 
 export function cloneParams(params) {
   const out = {};
@@ -70,10 +80,6 @@ export function createEmptyBank(name = '') {
   };
 }
 
-/**
- * Normalize/validate a raw bank object (from localStorage or JSON file)
- * so every slot 80..99 exists with clamped parameter values.
- */
 export function normalizeBank(raw) {
   const base = createEmptyBank(typeof raw?.name === 'string' && raw.name.trim() ? raw.name.trim() : undefined);
   if (typeof raw?.id === 'string' && raw.id) base.id = raw.id;
@@ -106,7 +112,6 @@ export function countPopulatedSlots(bank) {
   return count;
 }
 
-// ==================== LOCALSTORAGE PERSISTENCE ====================
 export function loadWorkingBank() {
   try {
     const raw = localStorage.getItem(WORKING_BANK_KEY);
@@ -154,7 +159,6 @@ export function addBankToArchive(bank, archiveName) {
   snapshot.id = `arch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   snapshot.name = (archiveName || bank.name || `${todayDateString()} Bank`).trim();
   snapshot.archivedAt = new Date().toISOString();
-  // Mark synced false in archive snapshots (clean metadata)
   for (let s = RAM_SLOT_MIN; s <= RAM_SLOT_MAX; s++) {
     snapshot.slots[s].synced = false;
   }
@@ -169,7 +173,6 @@ export function deleteArchiveBank(bankId) {
   return archives;
 }
 
-// ==================== JSON & MULTI-SYSEX CODECS ====================
 export function serializeBankJson(bank) {
   const clean = {
     version: 1,
@@ -199,9 +202,6 @@ export function parseBankJson(text) {
   return normalizeBank(parsed);
 }
 
-/**
- * Encode all 20 RAM slots (80..99) into a concatenated 740-byte .syx bank.
- */
 export function encodeBankSysEx(bank) {
   const out = new Uint8Array(RAM_SLOT_COUNT * MAX_SYSEX_LENGTH);
   for (let i = 0; i < RAM_SLOT_COUNT; i++) {
@@ -213,10 +213,6 @@ export function encodeBankSysEx(bank) {
   return out;
 }
 
-/**
- * Split and decode any .syx binary containing one or more F0..F7 messages.
- * Extracts all valid 37-byte MAX (0x08) or Six-Trak (0x05) sound dumps.
- */
 export function decodeMultiSysEx(bytes) {
   const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const patches = [];
@@ -242,14 +238,8 @@ export function decodeMultiSysEx(bytes) {
   return patches;
 }
 
-/**
- * Build a normalized 20-slot bank object from a decoded array of SysEx patches.
- * - Prefers patches already numbered 80..99.
- * - If all patches are numbered 0..79 (e.g., an exported ROM subset), maps the first 20 sequentially into 80..99.
- */
 export function bankFromSysExPatches(patches, bankName = 'Imported SysEx Bank') {
   const bank = createEmptyBank(bankName);
-  // Start all 20 slots empty before filling
   for (let s = RAM_SLOT_MIN; s <= RAM_SLOT_MAX; s++) {
     bank.slots[s] = createEmptySlot(s, false);
   }
@@ -279,121 +269,4 @@ export function bankFromSysExPatches(patches, bankName = 'Imported SysEx Bank') 
     });
   }
   return bank;
-}
-
-export function sanitizeFilename(name) {
-  return (name || 'max-bank')
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 60) || 'max-bank';
-}
-
-// ==================== FILE SYSTEM ACCESS API & HANDLE CACHE ====================
-export function supportsFileSystemAccess() {
-  return typeof window !== 'undefined' && typeof window.showOpenFilePicker === 'function' && typeof window.showSaveFilePicker === 'function';
-}
-
-function openHandleDb() {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      resolve(null);
-      return;
-    }
-    const req = indexedDB.open(FS_DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(FS_STORE_NAME)) {
-        db.createObjectStore(FS_STORE_NAME);
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-export async function saveRememberedFileHandle(handle) {
-  try {
-    const db = await openHandleDb();
-    if (!db) return;
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(FS_STORE_NAME, 'readwrite');
-      if (handle) {
-        tx.objectStore(FS_STORE_NAME).put(handle, FS_ACTIVE_KEY);
-      } else {
-        tx.objectStore(FS_STORE_NAME).delete(FS_ACTIVE_KEY);
-      }
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-    });
-  } catch {
-    // Non-fatal if IndexedDB unavailable
-  }
-}
-
-export async function loadRememberedFileHandle() {
-  try {
-    const db = await openHandleDb();
-    if (!db) return null;
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(FS_STORE_NAME, 'readonly');
-      const req = tx.objectStore(FS_STORE_NAME).get(FS_ACTIVE_KEY);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => reject(req.error);
-    });
-  } catch {
-    return null;
-  }
-}
-
-export async function writeTextToHandle(handle, text) {
-  const perm = await handle.queryPermission({ mode: 'readwrite' });
-  if (perm !== 'granted') {
-    const nextPerm = await handle.requestPermission({ mode: 'readwrite' });
-    if (nextPerm !== 'granted') {
-      throw new Error('Write permission denied for file');
-    }
-  }
-  const writable = await handle.createWritable();
-  await writable.write(text);
-  await writable.close();
-}
-
-export async function pickOpenBankFile() {
-  const [handle] = await window.showOpenFilePicker({
-    multiple: false,
-    types: [
-      {
-        description: 'MAX Bank (.json) or SysEx (.syx)',
-        accept: {
-          'application/json': ['.json'],
-          'application/octet-stream': ['.syx'],
-        },
-      },
-    ],
-  });
-  const file = await handle.getFile();
-  return { handle, file };
-}
-
-export async function pickSaveBankFile(suggestedName) {
-  return window.showSaveFilePicker({
-    suggestedName,
-    types: [
-      {
-        description: 'Sequential Circuits MAX Bank JSON (.json)',
-        accept: { 'application/json': ['.json'] },
-      },
-    ],
-  });
-}
-
-export function triggerDownload(filename, data, mimeType = 'application/octet-stream') {
-  const blob = new Blob([data], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
 }

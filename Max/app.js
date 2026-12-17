@@ -39,6 +39,8 @@ import {
   pickSaveBankFile,
   triggerDownload,
 } from './bank-store.js';
+import { createKeyboardController } from '../common/kbd-play.js';
+import { renderEnvelopeSvg, createMidiLogger } from '../common/ui-helpers.js';
 
 // ==================== APPLICATION STATE ====================
 const STORAGE_KEY = 'sci-max-midi-editor-v1';
@@ -60,7 +62,6 @@ const state = {
   bankFetchResolver: null,
   bankTransferActive: false,
   bankTransferCancel: false,
-  auditionActive: false,
   patch: createBasicSound('saw'),
 
   // 20-slot RAM bank (80–99) state
@@ -75,57 +76,9 @@ const state = {
   slotRevertSnapshot: null,
 };
 
-// Right-to-left 4-row chromatic keyboard scale (40 semitones: '/' lowest -> '1' highest)
-const KBD_SCALE = '/;p0.lo9,ki8mju7nhy6bgt5vfr4cde3xsw2zaq1';
-const CHAR_TO_SEMITONE = new Map(Array.from(KBD_SCALE, (ch, idx) => [ch, idx]));
-const CODE_TO_CHAR = {
-  Slash: '/',
-  Semicolon: ';',
-  Period: '.',
-  Comma: ',',
-  Digit0: '0',
-  Digit1: '1',
-  Digit2: '2',
-  Digit3: '3',
-  Digit4: '4',
-  Digit5: '5',
-  Digit6: '6',
-  Digit7: '7',
-  Digit8: '8',
-  Digit9: '9',
-  KeyA: 'a',
-  KeyB: 'b',
-  KeyC: 'c',
-  KeyD: 'd',
-  KeyE: 'e',
-  KeyF: 'f',
-  KeyG: 'g',
-  KeyH: 'h',
-  KeyI: 'i',
-  KeyJ: 'j',
-  KeyK: 'k',
-  KeyL: 'l',
-  KeyM: 'm',
-  KeyN: 'n',
-  KeyO: 'o',
-  KeyP: 'p',
-  KeyQ: 'q',
-  KeyR: 'r',
-  KeyS: 's',
-  KeyT: 't',
-  KeyU: 'u',
-  KeyV: 'v',
-  KeyW: 'w',
-  KeyX: 'x',
-  KeyY: 'y',
-  KeyZ: 'z',
-};
-const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-// Tracks currently held computer keys -> { note, channel } to prevent stuck notes
-const activeKbdNotes = new Map();
-
 // Map paramId -> UI updater function
 const controlUpdaters = new Map();
+let kbdController = null;
 
 // Per-parameter CC throttle state for vintage 31.25kbps MIDI pacing
 const ccThrottle = new Map();
@@ -277,20 +230,7 @@ function hideBanner() {
   el.midiBanner.classList.add('hidden');
 }
 
-function logMidi(dir, summary, bytes = null) {
-  const now = new Date();
-  const ts = now.toTimeString().slice(0, 8) + '.' + String(now.getMilliseconds()).padStart(3, '0');
-  const row = document.createElement('div');
-  row.className = `log-entry ${dir}`;
-  const hexPart = bytes ? ` [${toHex(bytes)}]` : '';
-  row.innerHTML = `<span class="ts">${ts}</span><span class="dir">${dir.toUpperCase()}</span><span></span>`;
-  row.lastElementChild.textContent = `${summary}${hexPart}`;
-  el.midiLog.appendChild(row);
-  while (el.midiLog.children.length > 150) {
-    el.midiLog.removeChild(el.midiLog.firstChild);
-  }
-  el.midiLog.scrollTop = el.midiLog.scrollHeight;
-}
+const logMidi = createMidiLogger(el.midiLog, { maxEntries: 150, compactLongThreshold: 40 });
 
 // ==================== UI CONSTRUCTION ====================
 function populateStaticSelects() {
@@ -478,43 +418,11 @@ function buildParameterControls() {
 }
 
 // ==================== ENVELOPE SVG PREVIEWS ====================
-function renderEnvelopeSvg(svgEl, a, d, s, r, color, inverted = false) {
-  const w = 180;
-  const h = 44;
-  const padX = 6;
-  const padY = 5;
-  const innerW = w - padX * 2;
-  const innerH = h - padY * 2;
-
-  const segW = innerW / 4;
-  const ax = padX + (a / 15) * segW + 2;
-  const dx = ax + (d / 15) * segW + 4;
-  const sx = dx + segW * 0.85;
-  const rx = Math.min(w - padX, sx + (r / 15) * segW + 3);
-
-  const yLevel = (norm) => {
-    const n = inverted ? 1 - norm : norm;
-    return padY + (1 - n) * innerH;
-  };
-
-  const baseY = yLevel(0);
-  const peakY = yLevel(1);
-  const susY = yLevel(s / 15);
-
-  const pathD = `M ${padX} ${baseY} L ${ax} ${peakY} L ${dx} ${susY} L ${sx} ${susY} L ${rx} ${baseY}`;
-  const fillD = `${pathD} L ${padX} ${baseY} Z`;
-
-  svgEl.innerHTML = `
-    <path d="${fillD}" fill="${color}" fill-opacity="0.16" />
-    <path d="${pathD}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-  `;
-}
-
 function updateAllEnvelopePreviews() {
   const p = state.patch;
-  renderEnvelopeSvg(el.envSvgOsc, p[8], p[9], p[10], p[11], '#f05a3e', Boolean(p[7]));
-  renderEnvelopeSvg(el.envSvgFilter, p[25], p[26], p[27], p[28], '#48b8f0', Boolean(p[24]));
-  renderEnvelopeSvg(el.envSvgAmp, p[32], p[33], p[34], p[35], '#2fd67b', false);
+  renderEnvelopeSvg(el.envSvgOsc, p[8], p[9], p[10], p[11], 15, '#f05a3e', Boolean(p[7]));
+  renderEnvelopeSvg(el.envSvgFilter, p[25], p[26], p[27], p[28], 15, '#48b8f0', Boolean(p[24]));
+  renderEnvelopeSvg(el.envSvgAmp, p[32], p[33], p[34], p[35], 15, '#2fd67b', false);
 }
 
 // ==================== PATCH & DISPLAY SYNC ====================
@@ -911,144 +819,7 @@ async function initWebMIDI() {
   }
 }
 
-// ==================== AUDITION, RANDOMIZE & SYX FILE I/O ====================
-function noteOnC4() {
-  if (state.auditionActive || !ensureMidiOut()) return;
-  state.auditionActive = true;
-  el.btnTestNote.classList.add('active');
-  const status = 0x90 | (state.channel - 1);
-  sendRawMidi([status, 60, 0x64], `Note On C4 (60) Ch ${state.channel}`);
-}
-
-function noteOffC4() {
-  if (!state.auditionActive) return;
-  state.auditionActive = false;
-  el.btnTestNote.classList.remove('active');
-  if (!state.midiOut) return;
-  const status = 0x90 | (state.channel - 1);
-  sendRawMidi([status, 60, 0x00], `Note Off C4 (60) Ch ${state.channel}`);
-}
-
-// ==================== COMPUTER KEYBOARD MIDI PLAY ====================
-function midiNoteName(note) {
-  const oct = Math.floor(note / 12) - 1;
-  return `${NOTE_NAMES[note % 12]}${oct}`;
-}
-
-function updateKbdDisplay() {
-  el.kbdOctLabel.textContent = midiNoteName(state.kbdBaseNote);
-  el.kbdToggleLabel.classList.toggle('playing', activeKbdNotes.size > 0);
-}
-
-function shiftKbdOctave(deltaOctaves) {
-  const next = Math.max(24, Math.min(72, state.kbdBaseNote + deltaOctaves * 12));
-  if (next === state.kbdBaseNote) return;
-  state.kbdBaseNote = next;
-  updateKbdDisplay();
-  savePrefs();
-  const topNote = Math.min(127, next + KBD_SCALE.length - 1);
-  setActionStatus(`Keyboard range: ${midiNoteName(next)} – ${midiNoteName(topNote)}`);
-}
-
-function releaseAllKbdNotes(sendPanicCC = false) {
-  for (const [, entry] of activeKbdNotes) {
-    if (state.midiOut) {
-      const status = 0x90 | (entry.channel - 1);
-      sendRawMidi([status, entry.note, 0x00], `Note Off ${midiNoteName(entry.note)} (${entry.note}) Ch ${entry.channel}`);
-    }
-  }
-  activeKbdNotes.clear();
-  if (sendPanicCC && state.midiOut) {
-    const ccStatus = 0xB0 | (state.channel - 1);
-    sendRawMidi([ccStatus, 0x7B, 0x00], `All Notes Off (Ch ${state.channel})`);
-  }
-  updateKbdDisplay();
-}
-
-function isTypingElement(target) {
-  if (!target || target === document.body) return false;
-  const tag = target.tagName;
-  if (tag === 'SELECT' || tag === 'TEXTAREA') return true;
-  if (tag === 'INPUT') {
-    const type = (target.type || '').toLowerCase();
-    return type !== 'range' && type !== 'checkbox' && type !== 'button' && type !== 'radio';
-  }
-  return Boolean(target.isContentEditable);
-}
-
-function getSemitoneFromKeyEvent(e) {
-  const keyChar = (e.key || '').toLowerCase();
-  if (CHAR_TO_SEMITONE.has(keyChar)) {
-    return CHAR_TO_SEMITONE.get(keyChar);
-  }
-  // Fallback to physical US key code (handles Shift/CapsLock altering punctuation)
-  const mappedChar = CODE_TO_CHAR[e.code];
-  if (mappedChar !== undefined && CHAR_TO_SEMITONE.has(mappedChar)) {
-    return CHAR_TO_SEMITONE.get(mappedChar);
-  }
-  return null;
-}
-
-function handleKbdKeyDown(e) {
-  if (!state.kbdPlay) return;
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.repeat) return;
-  if (isTypingElement(document.activeElement)) return;
-  if (el.stashDialog.open) return;
-
-  if (e.key === 'Escape') {
-    if (el.bankBrowserDialog.open) return; // Let Escape close modal dialog naturally
-    releaseAllKbdNotes(true);
-    setActionStatus('All Notes Off');
-    return;
-  }
-
-  if (e.key === '[' || e.code === 'BracketLeft') {
-    e.preventDefault();
-    shiftKbdOctave(-1);
-    return;
-  }
-  if (e.key === ']' || e.code === 'BracketRight') {
-    e.preventDefault();
-    shiftKbdOctave(1);
-    return;
-  }
-
-  const semitone = getSemitoneFromKeyEvent(e);
-  if (semitone === null) return;
-
-  e.preventDefault();
-  const keyId = e.code || (e.key || '').toLowerCase();
-  if (activeKbdNotes.has(keyId)) return;
-
-  if (!ensureMidiOut()) return;
-
-  const note = Math.max(0, Math.min(127, state.kbdBaseNote + semitone));
-  const ch = state.channel;
-  activeKbdNotes.set(keyId, { note, channel: ch });
-
-  const status = 0x90 | (ch - 1);
-  sendRawMidi([status, note, 0x64], `Note On ${midiNoteName(note)} (${note}) Ch ${ch}`);
-  updateKbdDisplay();
-
-  const heldNames = Array.from(activeKbdNotes.values(), (n) => midiNoteName(n.note)).join(' ');
-  setActionStatus(`♪ ${heldNames}`);
-}
-
-function handleKbdKeyUp(e) {
-  const keyId = e.code || (e.key || '').toLowerCase();
-  const entry = activeKbdNotes.get(keyId);
-  if (!entry) return;
-
-  activeKbdNotes.delete(keyId);
-  if (state.midiOut) {
-    const status = 0x90 | (entry.channel - 1);
-    sendRawMidi([status, entry.note, 0x00], `Note Off ${midiNoteName(entry.note)} (${entry.note}) Ch ${entry.channel}`);
-    const heldNames = Array.from(activeKbdNotes.values(), (n) => midiNoteName(n.note)).join(' ');
-    setActionStatus(`♪ ${heldNames}`);
-  }
-  updateKbdDisplay();
-}
+// ==================== RANDOMIZE & SYX FILE I/O ====================
 
 function randomizePatch() {
   const randInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
@@ -2037,42 +1808,29 @@ function bindEvents() {
     }
   });
 
-  // Audition C4 (hold or keyboard)
-  el.btnTestNote.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    noteOnC4();
+  // Audition & Computer Keyboard MIDI Play (shared helper)
+  kbdController = createKeyboardController({
+    getEnabled: () => state.kbdPlay,
+    setEnabled: (v) => { state.kbdPlay = v; savePrefs(); },
+    getBaseNote: () => state.kbdBaseNote,
+    setBaseNote: (n) => { state.kbdBaseNote = n; savePrefs(); },
+    getChannel: () => state.channel,
+    hasMidiOut: () => Boolean(state.midiOut),
+    ensureMidiOut,
+    sendRawMidi,
+    setStatus: setActionStatus,
+    isBlockingModalOpen: () => el.stashDialog.open,
+    isEscapeBlocked: () => el.bankBrowserDialog.open,
+    elements: {
+      chkKbdPlay: el.chkKbdPlay,
+      kbdToggleLabel: el.kbdToggleLabel,
+      kbdOctLabel: el.kbdOctLabel,
+      btnOctDown: el.btnOctDown,
+      btnOctUp: el.btnOctUp,
+      btnTestNote: el.btnTestNote,
+    },
   });
-  window.addEventListener('pointerup', noteOffC4);
-  el.btnTestNote.addEventListener('pointerleave', noteOffC4);
-  el.btnTestNote.addEventListener('keydown', (e) => {
-    if (e.key === ' ' || e.key === 'Enter') {
-      e.preventDefault();
-      noteOnC4();
-    }
-  });
-  el.btnTestNote.addEventListener('keyup', (e) => {
-    if (e.key === ' ' || e.key === 'Enter') noteOffC4();
-  });
-
-  // Computer keyboard MIDI note playing
-  el.chkKbdPlay.addEventListener('change', () => {
-    state.kbdPlay = el.chkKbdPlay.checked;
-    if (!state.kbdPlay) releaseAllKbdNotes(false);
-    savePrefs();
-    setActionStatus(
-      state.kbdPlay
-        ? `Keyboard play ON (/ = ${midiNoteName(state.kbdBaseNote)}, [ / ] octave, Esc panic)`
-        : 'Keyboard play OFF'
-    );
-  });
-  el.btnOctDown.addEventListener('click', () => shiftKbdOctave(-1));
-  el.btnOctUp.addEventListener('click', () => shiftKbdOctave(1));
-  window.addEventListener('keydown', handleKbdKeyDown);
-  window.addEventListener('keyup', handleKbdKeyUp);
-  window.addEventListener('blur', () => releaseAllKbdNotes(false));
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) releaseAllKbdNotes(false);
-  });
+  kbdController.bind();
 
   el.btnInitSaw.addEventListener('click', () => {
     state.patch = createBasicSound('saw');
@@ -2147,7 +1905,6 @@ async function boot() {
   el.chkKbdPlay.checked = state.kbdPlay;
   el.workspaceLayout.classList.toggle('sidebar-collapsed', !state.sidebarOpen);
   el.btnToggleSidebar.setAttribute('aria-pressed', state.sidebarOpen ? 'true' : 'false');
-  updateKbdDisplay();
 
   if (state.preset >= RAM_SLOT_MIN) {
     state.ramSlot = state.preset;
@@ -2159,6 +1916,7 @@ async function boot() {
   syncAllControlsFromPatch();
   renderBankSidebar();
   bindEvents();
+  kbdController.updateDisplay();
   initWebMIDI();
 
   // Restore last opened/saved disk file handle if available

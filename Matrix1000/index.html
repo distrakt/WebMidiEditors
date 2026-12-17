@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Oberheim Matrix-1000 — Web MIDI Voice &amp; Bank Editor</title>
+  <meta name="description" content="Free browser-based Web MIDI patch editor for the Oberheim Matrix-1000 synthesizer. Fast high-fun core controls, full 10-bus Mod Matrix deep dive, live SysEx editing, 20-slot RAM bank groups, and .syx import/export." />
+  <link rel="stylesheet" href="../common/styles.css" />
+</head>
+<body>
+  <div class="chassis">
+    <!-- ================= TOP BRAND & MIDI CONNECTION BAR ================= -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">M1K</div>
+        <div class="brand-text">
+          <h1>OBERHEIM <span class="accent">MATRIX-1000</span></h1>
+          <p class="subtitle">6-Voice Analog Synthesizer &middot; Web MIDI SysEx &amp; Bank Editor</p>
+        </div>
+      </div>
+
+      <div class="midi-bar">
+        <div class="control-group">
+          <label for="midi-in">MIDI In</label>
+          <select id="midi-in" title="Connect to Matrix-1000 MIDI OUT (for Fetch)">
+            <option value="">— No MIDI In —</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <label for="midi-out">MIDI Out</label>
+          <select id="midi-out" title="Connect to Matrix-1000 MIDI IN">
+            <option value="">— No MIDI Out —</option>
+          </select>
+        </div>
+
+        <div class="control-group compact">
+          <label for="midi-channel">Ch</label>
+          <select id="midi-channel" title="MIDI Basic Channel (Matrix-1000 defaults to Channel 1 / OMNI)">
+          </select>
+        </div>
+
+        <button id="btn-refresh-midi" class="btn btn-subtle" title="Re-scan MIDI ports">
+          Refresh
+        </button>
+
+        <div id="midi-status" class="status-pill status-warn" title="Web MIDI status">
+          <span class="led"></span>
+          <span class="status-text">Initializing MIDI…</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Web MIDI fallback / info banner -->
+    <div id="midi-banner" class="banner hidden" role="alert"></div>
+
+    <!-- ================= PRESET & TRANSMISSION TOOLBAR ================= -->
+    <section class="toolbar" aria-label="Preset and Transmission Controls">
+      <div class="toolbar-left">
+        <button id="btn-toggle-sidebar" class="btn btn-subtle" title="Show/hide 20-slot RAM Bank sidebar" aria-pressed="true">
+          &#9776; Bank
+        </button>
+
+        <div class="led-display" aria-live="polite">
+          <span class="led-digits" id="led-preset-num">000</span>
+          <span class="led-badge ram" id="led-preset-type">RAM</span>
+        </div>
+
+        <div class="control-group compact">
+          <label for="bank-select">Bank (0–9)</label>
+          <select id="bank-select" title="Banks 0–1 are writable RAM (000–199); Banks 2–9 are permanent ROM (200–999)">
+          </select>
+        </div>
+
+        <div class="control-group compact">
+          <label for="patch-select">Patch (00–99)</label>
+          <select id="patch-select" title="Patch number within the selected bank (00–99)">
+          </select>
+        </div>
+
+        <div class="control-group">
+          <label for="hw-name-input">Patch Name (8ch)</label>
+          <input
+            type="text"
+            id="hw-name-input"
+            class="hw-name-input"
+            maxlength="8"
+            placeholder="INIT SAW"
+            title="8-character uppercase name stored inside the Matrix-1000 patch"
+          />
+        </div>
+
+        <button id="btn-fetch" class="btn btn-secondary" title="Request this patch from Matrix-1000 via SysEx (0AH Bank + 04H Request)">
+          Fetch
+        </button>
+
+        <button id="btn-select-hw" class="btn btn-subtle" title="Select this Bank & Patch on Matrix-1000">
+          Select
+        </button>
+      </div>
+
+      <div class="toolbar-right">
+        <label class="live-toggle" for="chk-send-every" title="Send live Matrix-1000 Remote Parameter Edit SysEx (06H / 0BH) on every slider move">
+          <input type="checkbox" id="chk-send-every" />
+          <span class="live-indicator"></span>
+          <span>Send every slider change</span>
+        </label>
+
+        <button id="btn-send" class="btn btn-primary" title="Send full 275-byte patch directly to Matrix-1000 Edit Buffer (0DH) — audible immediately">
+          <span class="btn-led"></span>
+          SEND
+        </button>
+
+        <button id="btn-store-ram" class="btn btn-secondary" title="Store current patch permanently into selected RAM slot (000–199, requires Memory Protect OFF)">
+          Store RAM
+        </button>
+      </div>
+    </section>
+
+    <!-- ================= UTILITY STRIP ================= -->
+    <section class="utility-strip" aria-label="Patch Utilities">
+      <div class="utility-group">
+        <button id="btn-fetch-edit" class="btn btn-mini" title="Fetch current active Edit Buffer from Matrix-1000 (04H type=4)">
+          Fetch Edit Buf
+        </button>
+        <button id="btn-test-note" class="btn btn-mini btn-audition" title="Hold or click to play Middle C (C4) on Matrix-1000">
+          &#9834; Audition C4
+        </button>
+        <div class="kbd-controls">
+          <label class="kbd-toggle" for="chk-kbd-play" title="Play notes with computer keyboard (/;p0...1 right-to-left). [ / ] shifts octave, Esc = All Notes Off">
+            <input type="checkbox" id="chk-kbd-play" checked />
+            <span class="kbd-led" id="kbd-led"></span>
+            <span>Keys Play</span>
+            <span class="kbd-oct" id="kbd-oct-label">C3</span>
+          </label>
+          <button id="btn-oct-down" class="btn btn-mini btn-oct" title="Octave down ([)">&#8722;</button>
+          <button id="btn-oct-up" class="btn btn-mini btn-oct" title="Octave up (])">+</button>
+        </div>
+      </div>
+
+      <div class="utility-group">
+        <button id="btn-init-saw" class="btn btn-mini" title="MAX-style single-oscillator Sawtooth init (Mix = DCO 1 only)">
+          Init 1-Osc Saw
+        </button>
+        <button id="btn-init-brass" class="btn btn-mini" title="Detuned 2-oscillator Oberheim Brass template">
+          Init Brass
+        </button>
+        <button id="btn-init-pad" class="btn btn-mini" title="Lush dual-PWM Pad template">
+          Init PWM Pad
+        </button>
+        <button id="btn-randomize" class="btn btn-mini" title="Generate a musical random patch (guardrailed tuning &amp; levels)">
+          Randomize
+        </button>
+        <button id="btn-import-syx" class="btn btn-mini" title="Import a 275-byte single patch or multi-patch Matrix-1000/6 .syx file">
+          Import .syx
+        </button>
+        <button id="btn-export-syx" class="btn btn-mini" title="Download current patch as a 275-byte .syx file">
+          Export .syx
+        </button>
+        <input type="file" id="file-import-syx" accept=".syx,.bin,application/octet-stream" class="hidden" />
+      </div>
+
+      <div class="toast-slot" id="action-status" aria-live="polite">
+        Ready &middot; Init 1-Osc Saw loaded
+      </div>
+    </section>
+
+    <!-- ================= MAIN WORKSPACE (BANK SIDEBAR + SYNTH PANEL) ================= -->
+    <div class="workspace-layout" id="workspace-layout">
+      <!-- 20-SLOT RAM GROUP SIDEBAR -->
+      <aside class="bank-sidebar" id="bank-sidebar" aria-label="20-Slot RAM Group Manager">
+        <div class="bank-header">
+          <div class="bank-title-row">
+            <span class="bank-eyebrow">RAM GROUP (20 SLOTS)</span>
+            <span class="bank-count" id="bank-slot-count">3 / 20</span>
+          </div>
+          <input
+            type="text"
+            id="bank-name-input"
+            class="bank-name-input"
+            maxlength="48"
+            placeholder="Bank name…"
+            aria-label="Working bank name"
+          />
+          <div class="bank-range-row">
+            <label for="ram-group-select">Target RAM</label>
+            <select id="ram-group-select" title="Which group of 20 RAM slots (within 000–199) Send Group / Fetch Group targets"></select>
+          </div>
+          <div class="bank-file-row">
+            <span class="bank-file-pill" id="bank-file-status" title="Disk file linked to this working bank">
+              Local auto-save
+            </span>
+          </div>
+        </div>
+
+        <div class="bank-hw-actions">
+          <button id="btn-send-bank" class="btn btn-bank-send" title="Upload all 20 slots to the target RAM group on Matrix-1000 (Memory Protect must be OFF)">
+            Send Group
+          </button>
+          <button id="btn-fetch-bank" class="btn btn-secondary" title="Fetch all 20 slots from the target RAM group on Matrix-1000">
+            Fetch Group
+          </button>
+        </div>
+
+        <div class="bank-progress hidden" id="bank-progress">
+          <div class="bank-progress-bar" id="bank-progress-bar"></div>
+          <span class="bank-progress-text" id="bank-progress-text">Syncing…</span>
+        </div>
+
+        <div class="bank-slot-list" id="bank-slot-list" role="listbox" aria-label="20 Working RAM Slots"></div>
+
+        <div class="bank-slot-tools">
+          <button id="btn-copy-slot" class="btn btn-mini" title="Copy current patch">Copy</button>
+          <button id="btn-paste-slot" class="btn btn-mini" title="Paste copied patch into selected slot" disabled>Paste</button>
+          <button id="btn-revert-slot" class="btn btn-mini" title="Revert current slot to before your last edits" disabled>Revert</button>
+          <button id="btn-clear-slot" class="btn btn-mini" title="Reset selected slot to empty">Clear</button>
+        </div>
+
+        <div class="bank-file-actions">
+          <div class="bank-action-row">
+            <button id="btn-bank-open" class="btn btn-mini" title="Open a .m1000bank.json or .syx bank from your music drive">
+              Open…
+            </button>
+            <button id="btn-bank-save" class="btn btn-mini btn-bank-save" title="Save bank to disk (Cmd/Ctrl+S)">
+              Save
+            </button>
+            <button id="btn-bank-save-as" class="btn btn-mini" title="Save a new dated bank JSON file to disk">
+              Save As…
+            </button>
+            <button id="btn-bank-export-syx" class="btn btn-mini" title="Export all 20 slots as a 5,500-byte .syx file">
+              .syx
+            </button>
+          </div>
+          <div class="bank-action-row">
+            <button id="btn-stash-new" class="btn btn-mini btn-stash" title="Archive this group of 20 with today's date and start fresh">
+              Stash &amp; New
+            </button>
+            <button id="btn-open-archive" class="btn btn-mini btn-archive" title="Browse archived banks or open an old bank file to audition and pull patches">
+              Borrow / Archive (<span id="archive-count">0</span>)
+            </button>
+          </div>
+          <input type="file" id="file-open-bank" accept=".json,.syx,.bin,application/json,application/octet-stream" class="hidden" />
+        </div>
+      </aside>
+
+      <!-- RIGHT COLUMN: HIGH-FUN CORE PANEL + COLLAPSIBLE DEEP DIVE -->
+      <div class="editor-column">
+        <main class="synth-grid">
+          <!-- OSCILLATORS MODULE -->
+          <section class="module module-osc" aria-labelledby="mod-osc-title">
+            <div class="module-header">
+              <h2 id="mod-osc-title">OSCILLATORS (DCO 1 &amp; DCO 2)</h2>
+              <button id="btn-one-osc-mode" class="btn btn-mini" title="Set Osc Mix full left / DCO 1 only (hw 63) for simple MAX-style single-oscillator editing">
+                1-Osc Mode
+              </button>
+            </div>
+
+            <div class="module-body osc-tri-layout">
+              <div class="subpanel">
+                <h3 class="subpanel-title">DCO 1</h3>
+                <div class="param-list" data-section="osc" data-group="dco1"></div>
+              </div>
+
+              <div class="subpanel">
+                <h3 class="subpanel-title">DCO 2 &amp; Noise</h3>
+                <div class="param-list" data-section="osc" data-group="dco2"></div>
+              </div>
+
+              <div class="subpanel subpanel-span">
+                <h3 class="subpanel-title">Mix, Sync, Glide &amp; Voicing</h3>
+                <div class="param-grid-2" data-section="osc" data-group="mix"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- LFO & QUICK MOD MODULE -->
+          <section class="module module-lfo" aria-labelledby="mod-lfo-title">
+            <div class="module-header">
+              <h2 id="mod-lfo-title">LFOs &amp; QUICK MOD</h2>
+              <span class="module-tag">VIBRATO &amp; PWM</span>
+            </div>
+
+            <div class="module-body">
+              <div class="subpanel">
+                <h3 class="subpanel-title">LFO 1 → Pitch</h3>
+                <div class="param-list" data-section="lfo" data-group="lfo1"></div>
+              </div>
+              <div class="subpanel">
+                <h3 class="subpanel-title">LFO 2 → Pulse Width</h3>
+                <div class="param-list" data-section="lfo" data-group="lfo2"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- FILTER & ENV 1 MODULE -->
+          <section class="module module-filter" aria-labelledby="mod-filter-title">
+            <div class="module-header">
+              <h2 id="mod-filter-title">FILTER &amp; FILTER ENV (ENV 1)</h2>
+              <span class="module-tag">24dB/OCT CURTIS VCF</span>
+            </div>
+
+            <div class="module-body filter-layout">
+              <div class="subpanel">
+                <h3 class="subpanel-title">Low-Pass Filter &amp; FM</h3>
+                <div class="param-list" data-section="filter" data-group="core"></div>
+              </div>
+
+              <div class="subpanel">
+                <div class="subpanel-header">
+                  <h3 class="subpanel-title">Filter Envelope (Env 1)</h3>
+                  <svg class="env-preview" id="env-svg-env1" viewBox="0 0 180 44" aria-hidden="true"></svg>
+                </div>
+                <div class="param-list" data-section="filter" data-group="env1"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- AMPLIFIER & ENV 2 MODULE -->
+          <section class="module module-amp" aria-labelledby="mod-amp-title">
+            <div class="module-header">
+              <h2 id="mod-amp-title">AMPLIFIER (VCA &amp; ENV 2)</h2>
+              <span class="module-tag">DYNAMICS &amp; LEVEL</span>
+            </div>
+
+            <div class="module-body">
+              <div class="subpanel">
+                <div class="subpanel-header">
+                  <h3 class="subpanel-title">Amp Envelope (Env 2)</h3>
+                  <svg class="env-preview" id="env-svg-env2" viewBox="0 0 180 44" aria-hidden="true"></svg>
+                </div>
+                <div class="param-list" data-section="amp" data-group="env2"></div>
+                <div class="amp-divider"></div>
+                <div class="param-list" data-section="amp" data-group="output"></div>
+              </div>
+            </div>
+          </section>
+        </main>
+
+        <!-- ================= DEEP DIVE DRAWER (ALL REMAINING PARAMETERS) ================= -->
+        <details class="deep-drawer" id="deep-drawer">
+          <summary>
+            <span>Deep Dive — 10-Bus Mod Matrix, Env 3, Ramps, Tracking Gen &amp; All Hardware Parameters</span>
+            <span class="deep-summary-badge" id="mod-active-count">0 active mod buses</span>
+          </summary>
+
+          <div class="deep-content">
+            <div class="deep-tabs" role="tablist" aria-label="Deep Dive Sections">
+              <button type="button" class="deep-tab active" data-tab="modmatrix" role="tab" aria-selected="true">
+                Mod Matrix (10 Buses)
+              </button>
+              <button type="button" class="deep-tab" data-tab="deep-env" role="tab" aria-selected="false">
+                Env 3 &amp; Env Modes
+              </button>
+              <button type="button" class="deep-tab" data-tab="deep-lfo" role="tab" aria-selected="false">
+                LFO Details &amp; Ramps
+              </button>
+              <button type="button" class="deep-tab" data-tab="deep-extra" role="tab" aria-selected="false">
+                Tracking Gen &amp; Routing
+              </button>
+            </div>
+
+            <!-- TAB 1: MOD MATRIX -->
+            <div class="deep-panel active" id="tab-modmatrix" role="tabpanel">
+              <div class="mod-matrix-header">
+                <span>Path</span>
+                <span>Source</span>
+                <span>Amount (−63 .. +63)</span>
+                <span>Destination</span>
+                <span></span>
+              </div>
+              <div id="mod-matrix-rows" class="mod-matrix-rows"></div>
+            </div>
+
+            <!-- TAB 2: ENV 3 & ENV 1/2 EXTRAS -->
+            <div class="deep-panel" id="tab-deep-env" role="tabpanel">
+              <div class="deep-grid-2">
+                <div class="subpanel">
+                  <div class="subpanel-header">
+                    <h3 class="subpanel-title">Envelope 3 (Assignable / VCF FM)</h3>
+                    <svg class="env-preview" id="env-svg-env3" viewBox="0 0 180 44" aria-hidden="true"></svg>
+                  </div>
+                  <div class="param-list" data-section="deep-env" data-group="env3"></div>
+                </div>
+                <div class="subpanel">
+                  <h3 class="subpanel-title">Env 1 &amp; Env 2 Advanced (Delay, Amp, Velocity, Trigger)</h3>
+                  <div class="param-list" data-section="deep-env" data-group="env12"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 3: LFO DETAILS & RAMPS -->
+            <div class="deep-panel" id="tab-deep-lfo" role="tabpanel">
+              <div class="deep-grid-3">
+                <div class="subpanel">
+                  <h3 class="subpanel-title">LFO 1 Advanced</h3>
+                  <div class="param-list" data-section="deep-lfo" data-group="lfo1"></div>
+                </div>
+                <div class="subpanel">
+                  <h3 class="subpanel-title">LFO 2 Advanced</h3>
+                  <div class="param-list" data-section="deep-lfo" data-group="lfo2"></div>
+                </div>
+                <div class="subpanel">
+                  <h3 class="subpanel-title">Ramp 1 &amp; Ramp 2</h3>
+                  <div class="param-list" data-section="deep-lfo" data-group="ramps"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 4: TRACKING GEN & EXTRAS -->
+            <div class="deep-panel" id="tab-deep-extra" role="tabpanel">
+              <div class="deep-grid-2">
+                <div class="subpanel">
+                  <h3 class="subpanel-title">5-Point Tracking Generator</h3>
+                  <div class="param-list" data-section="deep-extra" data-group="track"></div>
+                </div>
+                <div class="subpanel">
+                  <h3 class="subpanel-title">Fixed Modulations, Click, Lag &amp; Pressure</h3>
+                  <div class="param-list" data-section="deep-extra" data-group="routing"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <!-- ================= SYSEX INSPECTOR & MIDI MONITOR ================= -->
+    <details class="monitor-drawer" id="monitor-drawer">
+      <summary>
+        <span>SysEx Inspector &amp; MIDI Activity Log</span>
+        <span class="monitor-summary-right">
+          <span id="sysex-byte-count">275 bytes</span>
+        </span>
+      </summary>
+      <div class="monitor-content">
+        <div class="sysex-box">
+          <div class="sysex-box-header">
+            <span>Current Patch SysEx Dump (Edit Buffer <code>0DH</code> &middot; Checksum <code id="sysex-checksum">--</code>)</span>
+            <button id="btn-copy-sysex" class="btn btn-mini">Copy Hex</button>
+          </div>
+          <code id="sysex-hex-preview" class="hex-preview"></code>
+        </div>
+        <div class="log-box">
+          <div class="log-box-header">
+            <span>MIDI Traffic</span>
+            <button id="btn-clear-log" class="btn btn-mini">Clear</button>
+          </div>
+          <div id="midi-log" class="midi-log" role="log" aria-live="off"></div>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <!-- ================= ARCHIVE & BORROW BANK DIALOG ================= -->
+  <dialog id="bank-browser-dialog" class="modal-dialog">
+    <div class="modal-shell">
+      <div class="modal-header">
+        <div>
+          <h2>Bank Archive &amp; Patch Browser</h2>
+          <p class="modal-subtitle">Audition old patches straight into the Matrix-1000 Edit Buffer (0DH) or pull favorites into your active 20-slot group.</p>
+        </div>
+        <button id="btn-close-browser" class="btn btn-subtle" aria-label="Close">Close</button>
+      </div>
+
+      <div class="modal-toolbar">
+        <div class="control-group">
+          <label for="browser-dest-slot">Pull Destination Slot</label>
+          <select id="browser-dest-slot"></select>
+        </div>
+
+        <button id="btn-browser-open-file" class="btn btn-secondary" title="Browse a .json or .syx Matrix-1000 bank from your music drive without replacing your active bank">
+          Open File from Disk…
+        </button>
+        <input type="file" id="file-browser-ref" accept=".json,.syx,.bin,application/json,application/octet-stream" class="hidden" />
+      </div>
+
+      <div class="browser-split">
+        <div class="browser-list-col">
+          <div class="browser-col-title">Saved &amp; Opened Banks</div>
+          <div id="browser-bank-list" class="browser-bank-list"></div>
+        </div>
+        <div class="browser-slots-col">
+          <div class="browser-slots-header">
+            <div>
+              <strong id="browser-selected-title">Select a bank</strong>
+              <span id="browser-selected-meta" class="browser-meta"></span>
+            </div>
+            <div class="browser-slots-actions">
+              <button id="btn-browser-load-whole" class="btn btn-mini" disabled title="Replace your active working bank with this entire 20-slot bank">
+                Load Entire Bank
+              </button>
+              <button id="btn-browser-delete" class="btn btn-mini btn-danger" disabled title="Delete this archived bank from local browser storage">
+                Delete
+              </button>
+            </div>
+          </div>
+          <div id="browser-patch-list" class="browser-patch-list"></div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ================= STASH & START NEW BANK DIALOG ================= -->
+  <dialog id="stash-dialog" class="modal-dialog modal-compact">
+    <form method="dialog" class="modal-shell" id="stash-form">
+      <div class="modal-header">
+        <div>
+          <h2>Stash Group &amp; Start Fresh 20</h2>
+          <p class="modal-subtitle">Saves a dated snapshot to your local Bank Archive, optionally saves a backup copy to disk, and starts a fresh 20-slot batch.</p>
+        </div>
+      </div>
+      <div class="stash-body">
+        <div class="control-group">
+          <label for="stash-archive-name">Archive Name</label>
+          <input type="text" id="stash-archive-name" class="text-input" maxlength="60" required />
+        </div>
+        <div class="control-group">
+          <label for="stash-next-name">New Working Bank Name</label>
+          <input type="text" id="stash-next-name" class="text-input" maxlength="48" required />
+        </div>
+        <label class="stash-check">
+          <input type="checkbox" id="chk-stash-download" checked />
+          <span>Also save a backup <code>.m1000bank.json</code> file to disk</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-stash-cancel" class="btn btn-subtle">Cancel</button>
+        <button type="submit" id="btn-stash-confirm" class="btn btn-primary">Stash &amp; Start New</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
