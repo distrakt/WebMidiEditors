@@ -56,6 +56,10 @@
     <!-- ================= PRESET & TRANSMISSION TOOLBAR ================= -->
     <section class="toolbar" aria-label="Preset and Transmission Controls">
       <div class="toolbar-left">
+        <button id="btn-toggle-sidebar" class="btn btn-subtle" title="Show/hide 20-slot RAM Bank sidebar" aria-pressed="true">
+          &#9776; Bank
+        </button>
+
         <div class="led-display" aria-live="polite">
           <span class="led-digits" id="led-preset-num">80</span>
           <span class="led-badge ram" id="led-preset-type">RAM</span>
@@ -146,8 +150,82 @@
       </div>
     </section>
 
-    <!-- ================= SYNTHESIZER VOICE PANEL ================= -->
-    <main class="synth-grid">
+    <!-- ================= MAIN WORKSPACE (BANK SIDEBAR + SYNTH PANEL) ================= -->
+    <div class="workspace-layout" id="workspace-layout">
+      <!-- 20-SLOT RAM BANK SIDEBAR -->
+      <aside class="bank-sidebar" id="bank-sidebar" aria-label="RAM Bank Manager (Slots 80–99)">
+        <div class="bank-header">
+          <div class="bank-title-row">
+            <span class="bank-eyebrow">RAM BANK 80–99</span>
+            <span class="bank-count" id="bank-slot-count">1 / 20</span>
+          </div>
+          <input
+            type="text"
+            id="bank-name-input"
+            class="bank-name-input"
+            maxlength="48"
+            placeholder="Bank name…"
+            aria-label="Working bank name"
+          />
+          <div class="bank-file-row">
+            <span class="bank-file-pill" id="bank-file-status" title="Disk file linked to this working bank">
+              Local auto-save
+            </span>
+          </div>
+        </div>
+
+        <div class="bank-hw-actions">
+          <button id="btn-send-bank" class="btn btn-bank-send" title="Upload all 20 RAM slots (80–99) to MAX via SysEx (~1 second)">
+            Send Bank
+          </button>
+          <button id="btn-fetch-bank" class="btn btn-secondary" title="Fetch RAM slots 80–99 from MAX over MIDI In">
+            Fetch Bank
+          </button>
+        </div>
+
+        <div class="bank-progress hidden" id="bank-progress">
+          <div class="bank-progress-bar" id="bank-progress-bar"></div>
+          <span class="bank-progress-text" id="bank-progress-text">Syncing…</span>
+        </div>
+
+        <div class="bank-slot-list" id="bank-slot-list" role="listbox" aria-label="RAM Slots 80 to 99"></div>
+
+        <div class="bank-slot-tools">
+          <button id="btn-copy-slot" class="btn btn-mini" title="Copy currently selected slot">Copy</button>
+          <button id="btn-paste-slot" class="btn btn-mini" title="Paste copied patch into selected RAM slot" disabled>Paste</button>
+          <button id="btn-revert-slot" class="btn btn-mini" title="Revert current RAM slot to before your last edits" disabled>Revert</button>
+          <button id="btn-clear-slot" class="btn btn-mini" title="Reset selected RAM slot to empty">Clear</button>
+        </div>
+
+        <div class="bank-file-actions">
+          <div class="bank-action-row">
+            <button id="btn-bank-open" class="btn btn-mini" title="Open a .maxbank.json or .syx bank from your music drive">
+              Open…
+            </button>
+            <button id="btn-bank-save" class="btn btn-mini btn-bank-save" title="Save bank to disk (Cmd/Ctrl+S)">
+              Save
+            </button>
+            <button id="btn-bank-save-as" class="btn btn-mini" title="Save a new dated .maxbank.json file to disk">
+              Save As…
+            </button>
+            <button id="btn-bank-export-syx" class="btn btn-mini" title="Export all 20 slots (80–99) as a 740-byte .syx file">
+              .syx
+            </button>
+          </div>
+          <div class="bank-action-row">
+            <button id="btn-stash-new" class="btn btn-mini btn-stash" title="Archive this bank with today's date and begin a fresh batch of 20">
+              Stash &amp; New
+            </button>
+            <button id="btn-open-archive" class="btn btn-mini btn-archive" title="Browse archived banks or open an old bank file to audition and pull patches">
+              Borrow / Archive (<span id="archive-count">0</span>)
+            </button>
+          </div>
+          <input type="file" id="file-open-bank" accept=".json,.syx,.bin,application/json,application/octet-stream" class="hidden" />
+        </div>
+      </aside>
+
+      <!-- SYNTHESIZER VOICE PANEL -->
+      <main class="synth-grid">
       <!-- OSCILLATOR MODULE -->
       <section class="module module-osc" aria-labelledby="mod-osc-title">
         <div class="module-header">
@@ -235,7 +313,8 @@
           </div>
         </div>
       </section>
-    </main>
+      </main>
+    </div>
 
     <!-- ================= SYSEX INSPECTOR & MIDI MONITOR ================= -->
     <details class="monitor-drawer" id="monitor-drawer">
@@ -263,6 +342,85 @@
       </div>
     </details>
   </div>
+
+  <!-- ================= ARCHIVE & BORROW BANK DIALOG ================= -->
+  <dialog id="bank-browser-dialog" class="modal-dialog">
+    <div class="modal-shell">
+      <div class="modal-header">
+        <div>
+          <h2>Bank Archive &amp; Patch Browser</h2>
+          <p class="modal-subtitle">Audition old patches in MAX Scratchpad (CC) or pull individual patches into your active RAM bank.</p>
+        </div>
+        <button id="btn-close-browser" class="btn btn-subtle" aria-label="Close">Close</button>
+      </div>
+
+      <div class="modal-toolbar">
+        <div class="control-group">
+          <label for="browser-dest-slot">Pull Destination Slot</label>
+          <select id="browser-dest-slot"></select>
+        </div>
+
+        <button id="btn-browser-open-file" class="btn btn-secondary" title="Browse a .maxbank.json or .syx bank from your music drive without replacing your active bank">
+          Open File from Disk…
+        </button>
+        <input type="file" id="file-browser-ref" accept=".json,.syx,.bin,application/json,application/octet-stream" class="hidden" />
+      </div>
+
+      <div class="browser-split">
+        <div class="browser-list-col">
+          <div class="browser-col-title">Saved &amp; Opened Banks</div>
+          <div id="browser-bank-list" class="browser-bank-list"></div>
+        </div>
+        <div class="browser-slots-col">
+          <div class="browser-slots-header">
+            <div>
+              <strong id="browser-selected-title">Select a bank</strong>
+              <span id="browser-selected-meta" class="browser-meta"></span>
+            </div>
+            <div class="browser-slots-actions">
+              <button id="btn-browser-load-whole" class="btn btn-mini" disabled title="Replace your active working bank with this entire bank">
+                Load Entire Bank
+              </button>
+              <button id="btn-browser-delete" class="btn btn-mini btn-danger" disabled title="Delete this archived bank from local browser storage">
+                Delete
+              </button>
+            </div>
+          </div>
+          <div id="browser-patch-list" class="browser-patch-list"></div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ================= STASH & START NEW BANK DIALOG ================= -->
+  <dialog id="stash-dialog" class="modal-dialog modal-compact">
+    <form method="dialog" class="modal-shell" id="stash-form">
+      <div class="modal-header">
+        <div>
+          <h2>Stash Bank &amp; Start Fresh 20</h2>
+          <p class="modal-subtitle">Saves a dated snapshot to your local Bank Archive, optionally saves a backup copy to disk, and clears slots 80–99.</p>
+        </div>
+      </div>
+      <div class="stash-body">
+        <div class="control-group">
+          <label for="stash-archive-name">Archive Name</label>
+          <input type="text" id="stash-archive-name" class="text-input" maxlength="60" required />
+        </div>
+        <div class="control-group">
+          <label for="stash-next-name">New Working Bank Name</label>
+          <input type="text" id="stash-next-name" class="text-input" maxlength="48" required />
+        </div>
+        <label class="stash-check">
+          <input type="checkbox" id="chk-stash-download" checked />
+          <span>Also save a backup <code>.maxbank.json</code> file to disk</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-stash-cancel" class="btn btn-subtle">Cancel</button>
+        <button type="submit" id="btn-stash-confirm" class="btn btn-primary">Stash &amp; Start New</button>
+      </div>
+    </form>
+  </dialog>
 
   <script type="module" src="app.js"></script>
 </body>
