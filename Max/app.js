@@ -911,6 +911,8 @@ function handleKbdKeyUp(e) {
   if (state.midiOut) {
     const status = 0x90 | (entry.channel - 1);
     sendRawMidi([status, entry.note, 0x00], `Note Off ${midiNoteName(entry.note)} (${entry.note}) Ch ${entry.channel}`);
+    const heldNames = Array.from(activeKbdNotes.values(), (n) => midiNoteName(n.note)).join(' ');
+    setActionStatus(`♪ ${heldNames}`);
   }
   updateKbdDisplay();
 }
