@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Behringer Pro-800 — Web MIDI Voice &amp; Bank Editor</title>
+  <meta name="description" content="Free browser-based Web MIDI patch editor for the Behringer Pro-800 (FW 1.4.4+) analog synthesizer. Prophet-600 style core controls, hidden-menu Deep Dive, live hardware knob sync, 20-slot RAM groups, and .syx import/export." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="chassis">
+    <!-- ================= TOP BRAND & MIDI CONNECTION BAR ================= -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">P800</div>
+        <div class="brand-text">
+          <h1>BEHRINGER <span class="accent">PRO-800</span></h1>
+          <p class="subtitle">8-Voice Analog Synthesizer &middot; Web MIDI Voice &amp; Patch Group Editor &middot; <span id="fw-label">FW 1.4.4+</span></p>
+        </div>
+      </div>
+
+      <div class="midi-bar">
+        <div class="control-group">
+          <label for="midi-in">MIDI In</label>
+          <select id="midi-in" title="Connect to Pro-800 MIDI OUT (for Fetch &amp; Follow Knobs)">
+            <option value="">— No MIDI In —</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <label for="midi-out">MIDI Out</label>
+          <select id="midi-out" title="Connect to Pro-800 MIDI IN">
+            <option value="">— No MIDI Out —</option>
+          </select>
+        </div>
+
+        <div class="control-group compact">
+          <label for="midi-channel">Ch</label>
+          <select id="midi-channel" title="Pro-800 MIDI Channel (defaults to Channel 1)"></select>
+        </div>
+
+        <button id="btn-refresh-midi" class="btn btn-subtle" title="Re-scan MIDI ports">
+          Refresh
+        </button>
+
+        <div id="midi-status" class="status-pill status-warn" title="Web MIDI status">
+          <span class="led"></span>
+          <span class="status-text">Initializing MIDI…</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Web MIDI fallback / info banner -->
+    <div id="midi-banner" class="banner hidden" role="alert"></div>
+
+    <!-- ================= UNIFIED SCRATCH & STORE TOOLBAR ================= -->
+    <section class="toolbar" aria-label="Scratch Buffer and Store Controls">
+      <div class="toolbar-left">
+        <button id="btn-toggle-sidebar" class="btn btn-subtle" title="Show/hide Patch Group sidebar" aria-pressed="true">
+          &#9776; Group
+        </button>
+
+        <div class="led-display" aria-live="polite">
+          <span class="led-digits" id="led-preset-num">A00</span>
+          <span class="led-badge ram" id="led-preset-type">RAM</span>
+        </div>
+
+        <div class="origin-pill" title="Where the current scratch buffer was loaded from (live auditioning uses reserved slot D99; user slots only change when you Store)">
+          <span class="origin-prefix">From</span>
+          <span class="origin-label" id="origin-label">RAM A00 · Init 1-Osc Saw</span>
+          <span class="origin-dirty hidden" id="origin-dirty">&#9679; Edited</span>
+        </div>
+
+        <div class="control-group">
+          <label for="patch-name-input">Patch Name</label>
+          <input
+            type="text"
+            id="patch-name-input"
+            class="patch-name-input"
+            maxlength="40"
+            placeholder="Untitled"
+            title="Patch name (up to 40 chars in bank JSON; first 16 ASCII chars stored in Pro-800 FW 1.4.4+ hardware RAM)"
+          />
+        </div>
+
+        <button id="btn-fetch-from" class="btn btn-secondary" title="Fetch any preset (A00–D99) from Pro-800 into Scratch">
+          Fetch…
+        </button>
+      </div>
+
+      <div class="toolbar-right">
+        <button id="btn-resend" class="btn btn-subtle" title="Re-send the entire 210-byte scratch patch to reserved live slot D99 and select it">
+          Resend
+        </button>
+
+        <button id="btn-store-origin" class="btn btn-primary" title="Store scratch buffer back to its source RAM slot on Pro-800 and in the bank">
+          <span class="btn-led"></span>
+          <span id="store-origin-label">Store to A00</span>
+        </button>
+
+        <button id="btn-store-to" class="btn btn-secondary" title="Choose any writable RAM slot (A00–D98; D99 reserved for Scratch)">
+          Store To…
+        </button>
+      </div>
+    </section>
+
+    <!-- ================= UTILITY STRIP ================= -->
+    <section class="utility-strip" aria-label="Patch Utilities">
+      <div class="utility-group">
+        <button id="btn-revert-scratch" class="btn btn-mini" title="Discard unsaved scratch edits and revert to the loaded patch" disabled>
+          Revert
+        </button>
+        <button id="btn-test-note" class="btn btn-mini btn-audition" title="Hold or click to play Middle C (C4) on Pro-800">
+          &#9834; Audition C4
+        </button>
+        <div class="kbd-controls">
+          <label class="kbd-toggle" for="chk-kbd-play" title="Play notes with computer keyboard (/;p0...1 right-to-left). [ / ] shifts octave, Esc = All Notes Off">
+            <input type="checkbox" id="chk-kbd-play" checked />
+            <span class="kbd-led" id="kbd-led"></span>
+            <span>Qwerty Play</span>
+            <span class="kbd-oct" id="kbd-oct-label">C3</span>
+          </label>
+          <button id="btn-oct-down" class="btn btn-mini btn-oct" title="Octave down ([)">&#8722;</button>
+          <button id="btn-oct-up" class="btn btn-mini btn-oct" title="Octave up (])">+</button>
+        </div>
+        <label class="kbd-toggle" id="follow-knobs-label" for="chk-follow-knobs" title="Animate web sliders live when turning physical Pro-800 knobs (requires MIDI CC Tx/TxRx on Pro-800)">
+          <input type="checkbox" id="chk-follow-knobs" checked />
+          <span class="kbd-led" id="follow-knobs-led"></span>
+          <span>Follow Knobs</span>
+        </label>
+      </div>
+
+      <div class="utility-group">
+        <button id="btn-init-saw" class="btn btn-mini" title="Simple 1-Oscillator Sawtooth init (VCO B muted)">
+          Init 1-Osc Saw
+        </button>
+        <button id="btn-init-brass" class="btn btn-mini" title="Detuned 2-oscillator Prophet-600 Brass template">
+          Init Brass
+        </button>
+        <button id="btn-init-pad" class="btn btn-mini" title="Lush dual-PWM Pad template">
+          Init Warm Pad
+        </button>
+        <button id="btn-randomize" class="btn btn-mini" title="Generate a musical random patch into Scratch">
+          Randomize
+        </button>
+        <button id="btn-import-syx" class="btn btn-mini" title="Import a single or multi-patch Pro-800 .syx file (FW 1.2–1.4.6)">
+          Import .syx
+        </button>
+        <button id="btn-export-syx" class="btn btn-mini" title="Download current scratch patch as a 210-byte FW 1.4.4+ .syx file">
+          Export .syx
+        </button>
+        <input type="file" id="file-import-syx" accept=".syx,.bin,application/octet-stream" class="hidden" />
+      </div>
+
+      <div class="toast-slot" id="action-status" aria-live="polite">
+        Ready &middot; Live editing active (D99 scratch)
+      </div>
+    </section>
+
+    <!-- ================= MAIN WORKSPACE (BANK SIDEBAR + SYNTH PANEL) ================= -->
+    <div class="workspace-layout" id="workspace-layout">
+      <!-- PATCH GROUP SIDEBAR -->
+      <aside class="bank-sidebar" id="bank-sidebar" aria-label="Pro-800 Patch Group Manager">
+        <div class="bank-header">
+          <div class="bank-title-row">
+            <span class="bank-eyebrow" id="bank-eyebrow">PATCH GROUP (20 SLOTS)</span>
+            <span class="bank-count" id="bank-slot-count">3 / 20</span>
+          </div>
+          <input
+            type="text"
+            id="bank-name-input"
+            class="bank-name-input"
+            maxlength="48"
+            placeholder="Group name…"
+            aria-label="Working patch group name"
+          />
+          <div class="bank-range-row">
+            <label for="ram-group-select">RAM Range</label>
+            <select id="ram-group-select" title="Switch to a Pro-800 RAM range (A00–D98) and fetch its patches"></select>
+          </div>
+          <div class="bank-file-row">
+            <span class="bank-file-pill" id="bank-file-status" title="Disk file linked to this working patch group">
+              Local auto-save
+            </span>
+          </div>
+          <div class="bank-file-row">
+            <span class="bank-file-pill" title="Slot D99 is reserved for live Scratchpad; requires Pro-800 firmware 1.4.4+">
+              FW 1.4.4+ &middot; D99 reserved for Scratch
+            </span>
+          </div>
+        </div>
+
+        <div class="bank-hw-actions">
+          <button id="btn-send-bank" class="btn btn-bank-send" title="Store all slots to the current RAM range on Pro-800 (Option-click to Store Group To… a different range)">
+            Store Group
+          </button>
+          <button id="btn-fetch-bank" class="btn btn-secondary" title="Re-fetch all slots in the current RAM range from Pro-800">
+            Fetch Group
+          </button>
+        </div>
+
+        <div class="bank-progress hidden" id="bank-progress">
+          <div class="bank-progress-bar" id="bank-progress-bar"></div>
+          <span class="bank-progress-text" id="bank-progress-text">Syncing…</span>
+        </div>
+
+        <div class="bank-slot-list" id="bank-slot-list" role="listbox" aria-label="Working RAM Slots"></div>
+
+        <div class="bank-slot-tools">
+          <button id="btn-copy-slot" class="btn btn-mini" title="Copy current scratch patch">Copy</button>
+          <button id="btn-paste-slot" class="btn btn-mini" title="Paste copied patch into Scratch" disabled>Paste</button>
+          <button id="btn-clear-slot" class="btn btn-mini" title="Clear highlighted sidebar slot to empty">Clear</button>
+        </div>
+
+        <div class="bank-file-actions">
+          <div class="bank-action-row">
+            <button id="btn-bank-open" class="btn btn-mini" title="Open a .pro800bank.json or .syx patch group from your music drive">
+              Open…
+            </button>
+            <button id="btn-bank-save" class="btn btn-mini btn-bank-save" title="Save patch group to disk (Cmd/Ctrl+S)">
+              Save
+            </button>
+            <button id="btn-bank-save-as" class="btn btn-mini" title="Save a new dated patch group JSON file to disk">
+              Save As…
+            </button>
+            <button id="btn-bank-export-syx" class="btn btn-mini" title="Export this patch group as a multi-patch .syx file">
+              Export .syx
+            </button>
+          </div>
+          <div class="bank-action-row">
+            <button id="btn-stash-new" class="btn btn-mini btn-stash" title="Archive this patch group with today's date and start fresh">
+              Archive &amp; New
+            </button>
+            <button id="btn-open-archive" class="btn btn-mini btn-archive" title="Browse archived patch groups or open a file from disk to audition and pull patches">
+              Archive (<span id="archive-count">0</span>)
+            </button>
+          </div>
+          <input type="file" id="file-open-bank" accept=".json,.syx,.bin,application/json,application/octet-stream" class="hidden" />
+        </div>
+      </aside>
+
+      <!-- RIGHT COLUMN: HIGH-FUN CORE PANEL + COLLAPSIBLE DEEP DIVE -->
+      <div class="editor-column">
+        <main class="synth-grid">
+          <!-- OSCILLATORS MODULE -->
+          <section class="module module-osc" aria-labelledby="mod-osc-title">
+            <div class="module-header">
+              <h2 id="mod-osc-title">OSCILLATORS (VCO A &amp; VCO B)</h2>
+              <button id="btn-one-osc-mode" class="btn btn-mini" title="Mute VCO B for fast single-oscillator sound design">
+                1-Osc Mode
+              </button>
+            </div>
+
+            <div class="module-body osc-tri-layout">
+              <div class="subpanel">
+                <h3 class="subpanel-title">VCO A</h3>
+                <div class="param-list" data-section="osc" data-group="vcoa"></div>
+                <div class="switch-row" data-section="osc" data-group="vcoa-waves"></div>
+              </div>
+
+              <div class="subpanel">
+                <h3 class="subpanel-title">VCO B &amp; Sync</h3>
+                <div class="param-list" data-section="osc" data-group="vcob"></div>
+                <div class="switch-row" data-section="osc" data-group="vcob-waves"></div>
+              </div>
+
+              <div class="subpanel subpanel-span">
+                <h3 class="subpanel-title">Noise, Glide &amp; Unison</h3>
+                <div class="param-grid-2" data-section="osc" data-group="global"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- MODULATION (POLY-MOD & LFO) MODULE -->
+          <section class="module module-lfo" aria-labelledby="mod-lfo-title">
+            <div class="module-header">
+              <h2 id="mod-lfo-title">POLY-MOD &amp; LFO</h2>
+              <span class="module-tag">CROSS-MOD &amp; MODULATION</span>
+            </div>
+
+            <div class="module-body">
+              <div class="subpanel">
+                <h3 class="subpanel-title">Poly-Mod</h3>
+                <div class="param-list" data-section="mod" data-group="polymod"></div>
+                <div class="switch-row" data-section="mod" data-group="polymod-dest"></div>
+              </div>
+              <div class="subpanel">
+                <h3 class="subpanel-title">Main LFO</h3>
+                <div class="param-list" data-section="mod" data-group="lfo"></div>
+                <div class="switch-row" data-section="mod" data-group="lfo-dest"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- FILTER & FILTER ENV MODULE -->
+          <section class="module module-filter" aria-labelledby="mod-filter-title">
+            <div class="module-header">
+              <h2 id="mod-filter-title">FILTER &amp; FILTER ENV</h2>
+              <span class="module-tag">24dB/OCT ANALOG VCF</span>
+            </div>
+
+            <div class="module-body filter-layout">
+              <div class="subpanel">
+                <h3 class="subpanel-title">Low-Pass Filter</h3>
+                <div class="param-list" data-section="filter" data-group="core"></div>
+              </div>
+
+              <div class="subpanel">
+                <div class="subpanel-header">
+                  <h3 class="subpanel-title">Filter Envelope</h3>
+                  <svg class="env-preview" id="env-svg-vcf" viewBox="0 0 180 44" aria-hidden="true"></svg>
+                </div>
+                <div class="param-list" data-section="filter" data-group="env"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- AMPLIFIER & VELOCITY MODULE -->
+          <section class="module module-amp" aria-labelledby="mod-amp-title">
+            <div class="module-header">
+              <h2 id="mod-amp-title">AMPLIFIER (VCA &amp; DYNAMICS)</h2>
+              <span class="module-tag">ADSR &amp; VELOCITY</span>
+            </div>
+
+            <div class="module-body">
+              <div class="subpanel">
+                <div class="subpanel-header">
+                  <h3 class="subpanel-title">Amp Envelope</h3>
+                  <svg class="env-preview" id="env-svg-vca" viewBox="0 0 180 44" aria-hidden="true"></svg>
+                </div>
+                <div class="param-list" data-section="amp" data-group="env"></div>
+                <div class="amp-divider"></div>
+                <div class="param-list" data-section="amp" data-group="vel"></div>
+              </div>
+            </div>
+          </section>
+        </main>
+
+        <!-- ================= DEEP DIVE DRAWER ================= -->
+        <details class="deep-drawer" id="deep-drawer">
+          <summary>
+            <span>Deep Dive — Env Curves/Speed, Voice Spread, Vibrato (LFO 2), Expression, Aftertouch &amp; Arp</span>
+            <span class="deep-summary-badge" id="deep-badge">21 menu params</span>
+          </summary>
+
+          <div class="deep-content">
+            <div class="deep-tabs" role="tablist" aria-label="Deep Dive Sections">
+              <button type="button" class="deep-tab active" data-tab="deep-env" role="tab" aria-selected="true">
+                Envelopes &amp; Voice
+              </button>
+              <button type="button" class="deep-tab" data-tab="deep-vib" role="tab" aria-selected="false">
+                Vibrato (LFO 2) &amp; Range
+              </button>
+              <button type="button" class="deep-tab" data-tab="deep-expr" role="tab" aria-selected="false">
+                Expression, Aftertouch &amp; Arp
+              </button>
+            </div>
+
+            <div class="deep-panel active" id="tab-deep-env" role="tabpanel">
+              <div class="deep-grid-2">
+                <div class="subpanel">
+                  <h3 class="subpanel-title">Envelope Curve &amp; Speed</h3>
+                  <div class="param-list" data-section="deep-env" data-group="env"></div>
+                </div>
+                <div class="subpanel">
+                  <h3 class="subpanel-title">Voice Spread, Glide &amp; Pitch Modes</h3>
+                  <div class="param-list" data-section="deep-env" data-group="voice"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="deep-panel" id="tab-deep-vib" role="tabpanel">
+              <div class="deep-grid-2">
+                <div class="subpanel">
+                  <h3 class="subpanel-title">Vibrato LFO (LFO 2)</h3>
+                  <div class="param-list" data-section="deep-vib" data-group="vib"></div>
+                </div>
+                <div class="subpanel">
+                  <h3 class="subpanel-title">Main LFO Range</h3>
+                  <div class="param-list" data-section="deep-vib" data-group="lfo"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="deep-panel" id="tab-deep-expr" role="tabpanel">
+              <div class="deep-grid-2">
+                <div class="subpanel">
+                  <h3 class="subpanel-title">Pitch Bend, Mod Wheel &amp; Arp</h3>
+                  <div class="param-list" data-section="deep-expr" data-group="perf"></div>
+                </div>
+                <div class="subpanel">
+                  <h3 class="subpanel-title">Aftertouch Depths</h3>
+                  <div class="param-list" data-section="deep-expr" data-group="at"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <!-- ================= SYSEX INSPECTOR & MIDI MONITOR ================= -->
+    <details class="monitor-drawer" id="monitor-drawer">
+      <summary>
+        <span>SysEx Inspector &amp; MIDI Activity Log</span>
+        <span class="monitor-summary-right">
+          <span id="sysex-byte-count">210 bytes (FW 1.4.4+ / 0x6F)</span>
+        </span>
+      </summary>
+      <div class="monitor-content">
+        <div class="sysex-box">
+          <div class="sysex-box-header">
+            <span>Scratch Patch SysEx Dump (Reserved Live Slot <code>D99</code> &middot; <code>78 0F 03</code>)</span>
+            <button id="btn-copy-sysex" class="btn btn-mini">Copy Hex</button>
+          </div>
+          <code id="sysex-hex-preview" class="hex-preview"></code>
+        </div>
+        <div class="log-box">
+          <div class="log-box-header">
+            <span>MIDI Traffic</span>
+            <button id="btn-clear-log" class="btn btn-mini">Clear</button>
+          </div>
+          <div id="midi-log" class="midi-log" role="log" aria-live="off"></div>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <!-- ================= STORE TO RAM DIALOG ================= -->
+  <dialog id="store-dialog" class="modal-dialog modal-compact">
+    <form method="dialog" class="modal-shell" id="store-form">
+      <div class="modal-header">
+        <div>
+          <h2>Store Patch to Pro-800 RAM</h2>
+          <p class="modal-subtitle">Writes to Pro-800 user RAM (A00–D98) and updates the sidebar if inside your active group.</p>
+        </div>
+      </div>
+      <div class="stash-body">
+        <div class="dialog-row-2">
+          <div class="control-group">
+            <label for="store-bank-select">Bank (A–D)</label>
+            <select id="store-bank-select">
+              <option value="0">Bank A (A00–A99)</option>
+              <option value="1">Bank B (B00–B99)</option>
+              <option value="2">Bank C (C00–C99)</option>
+              <option value="3">Bank D (D00–D98)</option>
+            </select>
+          </div>
+          <div class="control-group">
+            <label for="store-patch-select">Patch</label>
+            <select id="store-patch-select"></select>
+          </div>
+        </div>
+        <div class="control-group">
+          <label for="store-name-input">Patch Name</label>
+          <input type="text" id="store-name-input" class="text-input" maxlength="40" placeholder="Untitled" />
+        </div>
+        <p class="dialog-hint">Requires Pro-800 <strong>Firmware 1.4.4+</strong>. Up to 16 ASCII characters are stored in hardware RAM (full 40-char name is kept in your bank JSON). Slot <strong>D99</strong> is reserved for live Scratchpad.</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-store-cancel" class="btn btn-subtle">Cancel</button>
+        <button type="submit" class="btn btn-primary">Store Patch</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ================= STORE GROUP TO RANGE DIALOG (OPTION-CLICK) ================= -->
+  <dialog id="store-group-dialog" class="modal-dialog modal-compact">
+    <form method="dialog" class="modal-shell" id="store-group-form">
+      <div class="modal-header">
+        <div>
+          <h2>Store Patch Group To…</h2>
+          <p class="modal-subtitle">Write all slots in this patch group to any Pro-800 user RAM range (A00–D98).</p>
+        </div>
+      </div>
+      <div class="stash-body">
+        <div class="control-group">
+          <label for="store-group-range-select">Destination RAM Range</label>
+          <select id="store-group-range-select"></select>
+        </div>
+        <p class="dialog-hint">Overwrites the chosen range on Pro-800 (empty slots are stored as <code>/empty</code>). Slot <strong>D99</strong> remains reserved for live Scratchpad.</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-store-group-cancel" class="btn btn-subtle">Cancel</button>
+        <button type="submit" class="btn btn-primary">Store Group</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ================= FETCH FROM PRO-800 DIALOG ================= -->
+  <dialog id="fetch-dialog" class="modal-dialog modal-compact">
+    <div class="modal-shell">
+      <div class="modal-header">
+        <div>
+          <h2>Fetch from Pro-800</h2>
+          <p class="modal-subtitle">Read any preset (A00–D99) from Pro-800 via SysEx into Scratch (FW 1.4.4+).</p>
+        </div>
+        <button type="button" id="btn-fetch-close" class="btn btn-subtle">Close</button>
+      </div>
+      <div class="stash-body">
+        <div class="dialog-row-2">
+          <div class="control-group">
+            <label for="fetch-bank-select">Bank (A–D)</label>
+            <select id="fetch-bank-select">
+              <option value="0">Bank A (A00–A99)</option>
+              <option value="1">Bank B (B00–B99)</option>
+              <option value="2">Bank C (C00–C99)</option>
+              <option value="3">Bank D (D00–D99)</option>
+            </select>
+          </div>
+          <div class="control-group">
+            <label for="fetch-patch-select">Patch (00–99)</label>
+            <select id="fetch-patch-select"></select>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer-split">
+        <button type="button" id="btn-fetch-select-only" class="btn btn-subtle" title="Send Bank Select + Program Change on Pro-800 without changing Scratch">
+          Select on Pro-800
+        </button>
+        <button type="button" id="btn-fetch-confirm" class="btn btn-primary">Fetch into Scratch</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ================= UNSAVED CHANGES DIALOG ================= -->
+  <dialog id="unsaved-dialog" class="modal-dialog modal-compact">
+    <div class="modal-shell">
+      <div class="modal-header">
+        <div>
+          <h2>Unsaved Scratch Changes</h2>
+        </div>
+      </div>
+      <div class="stash-body">
+        <p class="dialog-hint" data-role="unsaved-msg"></p>
+      </div>
+      <div class="modal-footer-split">
+        <button type="button" class="btn btn-danger" data-action="discard">Discard Changes</button>
+        <div class="modal-footer-group">
+          <button type="button" class="btn btn-subtle" data-action="cancel">Cancel</button>
+          <button type="button" class="btn btn-secondary" data-action="store-as">Store To…</button>
+          <button type="button" class="btn btn-primary" data-action="store-origin">Store</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ================= ARCHIVE & BORROW BANK DIALOG ================= -->
+  <dialog id="bank-browser-dialog" class="modal-dialog">
+    <div class="modal-shell">
+      <div class="modal-header">
+        <div>
+          <h2>Group Archive &amp; Patch Browser</h2>
+          <p class="modal-subtitle">Audition old patches straight into reserved live slot D99 or pull favorites into your active patch group.</p>
+        </div>
+        <button id="btn-close-browser" class="btn btn-subtle" aria-label="Close">Close</button>
+      </div>
+
+      <div class="modal-toolbar">
+        <div class="control-group">
+          <label for="browser-dest-slot">Pull Destination Slot</label>
+          <select id="browser-dest-slot"></select>
+        </div>
+
+        <button id="btn-browser-open-file" class="btn btn-secondary" title="Browse a .json or .syx Pro-800 patch group from your music drive without replacing your active group">
+          Open File from Disk…
+        </button>
+        <input type="file" id="file-browser-ref" accept=".json,.syx,.bin,application/json,application/octet-stream" class="hidden" />
+      </div>
+
+      <div class="browser-split">
+        <div class="browser-list-col">
+          <div class="browser-col-title">Saved &amp; Opened Groups</div>
+          <div id="browser-bank-list" class="browser-bank-list"></div>
+        </div>
+        <div class="browser-slots-col">
+          <div class="browser-slots-header">
+            <div>
+              <strong id="browser-selected-title">Select a group</strong>
+              <span id="browser-selected-meta" class="browser-meta"></span>
+            </div>
+            <div class="browser-slots-actions">
+              <button id="btn-browser-load-whole" class="btn btn-mini" disabled title="Replace your active working group with this entire group">
+                Load Entire Group
+              </button>
+              <button id="btn-browser-delete" class="btn btn-mini btn-danger" disabled title="Delete this archived group from local browser storage">
+                Delete
+              </button>
+            </div>
+          </div>
+          <div id="browser-patch-list" class="browser-patch-list"></div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ================= STASH & START NEW BANK DIALOG ================= -->
+  <dialog id="stash-dialog" class="modal-dialog modal-compact">
+    <form method="dialog" class="modal-shell" id="stash-form">
+      <div class="modal-header">
+        <div>
+          <h2>Archive Group &amp; Start Fresh</h2>
+          <p class="modal-subtitle">Saves a dated snapshot to your local Group Archive, optionally saves a backup copy to disk, and starts a fresh patch group.</p>
+        </div>
+      </div>
+      <div class="stash-body">
+        <div class="control-group">
+          <label for="stash-archive-name">Archive Name</label>
+          <input type="text" id="stash-archive-name" class="text-input" maxlength="60" required />
+        </div>
+        <div class="control-group">
+          <label for="stash-next-name">New Working Group Name</label>
+          <input type="text" id="stash-next-name" class="text-input" maxlength="48" required />
+        </div>
+        <label class="stash-check">
+          <input type="checkbox" id="chk-stash-download" checked />
+          <span>Also save a backup <code>.pro800bank.json</code> file to disk</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-stash-cancel" class="btn btn-subtle">Cancel</button>
+        <button type="submit" id="btn-stash-confirm" class="btn btn-primary">Archive &amp; Start New</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

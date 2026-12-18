@@ -201,6 +201,11 @@ export function createKeyboardController({
     btnOctUp.addEventListener('click', () => shiftOctave(1));
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    document.addEventListener('change', (e) => {
+      if (getEnabled() && e.target?.tagName === 'SELECT' && !isBlockingModalOpen()) {
+        e.target.blur();
+      }
+    });
     window.addEventListener('blur', () => releaseAll(false));
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) releaseAll(false);

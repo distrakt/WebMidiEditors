@@ -15,7 +15,7 @@
         <div class="brand-badge" aria-hidden="true">M1K</div>
         <div class="brand-text">
           <h1>OBERHEIM <span class="accent">MATRIX-1000</span></h1>
-          <p class="subtitle">6-Voice Analog Synthesizer &middot; Web MIDI SysEx &amp; Bank Editor</p>
+          <p class="subtitle">6-Voice Analog Synthesizer &middot; Web MIDI Voice &amp; Patch Group Editor</p>
         </div>
       </div>
 
@@ -56,8 +56,8 @@
     <!-- ================= UNIFIED SCRATCH & STORE TOOLBAR ================= -->
     <section class="toolbar" aria-label="Scratch Buffer and Store Controls">
       <div class="toolbar-left">
-        <button id="btn-toggle-sidebar" class="btn btn-subtle" title="Show/hide 20-slot RAM Group sidebar" aria-pressed="true">
-          &#9776; Bank
+        <button id="btn-toggle-sidebar" class="btn btn-subtle" title="Show/hide Patch Group sidebar" aria-pressed="true">
+          &#9776; Group
         </button>
 
         <div class="led-display" aria-live="polite">
@@ -154,11 +154,11 @@
 
     <!-- ================= MAIN WORKSPACE (BANK SIDEBAR + SYNTH PANEL) ================= -->
     <div class="workspace-layout" id="workspace-layout">
-      <!-- 20-SLOT RAM GROUP SIDEBAR -->
-      <aside class="bank-sidebar" id="bank-sidebar" aria-label="20-Slot RAM Group Manager">
+      <!-- 20-SLOT PATCH GROUP SIDEBAR -->
+      <aside class="bank-sidebar" id="bank-sidebar" aria-label="20-Slot Patch Group Manager">
         <div class="bank-header">
           <div class="bank-title-row">
-            <span class="bank-eyebrow">RAM GROUP (20 SLOTS)</span>
+            <span class="bank-eyebrow">PATCH GROUP (20 SLOTS)</span>
             <span class="bank-count" id="bank-slot-count">3 / 20</span>
           </div>
           <input
@@ -166,26 +166,26 @@
             id="bank-name-input"
             class="bank-name-input"
             maxlength="48"
-            placeholder="Bank name…"
-            aria-label="Working bank name"
+            placeholder="Group name…"
+            aria-label="Working patch group name"
           />
           <div class="bank-range-row">
-            <label for="ram-group-select">Target RAM</label>
-            <select id="ram-group-select" title="Which group of 20 RAM slots (within 000–199) Store Bank / Fetch Bank targets"></select>
+            <label for="ram-group-select">RAM Range</label>
+            <select id="ram-group-select" title="Switch to a Matrix-1000 RAM range (000–199) and fetch its patches"></select>
           </div>
           <div class="bank-file-row">
-            <span class="bank-file-pill" id="bank-file-status" title="Disk file linked to this working bank">
+            <span class="bank-file-pill" id="bank-file-status" title="Disk file linked to this working patch group">
               Local auto-save
             </span>
           </div>
         </div>
 
         <div class="bank-hw-actions">
-          <button id="btn-send-bank" class="btn btn-bank-send" title="Store all 20 slots to the target RAM group on Matrix-1000 (Memory Protect must be OFF)">
-            Store Bank
+          <button id="btn-send-bank" class="btn btn-bank-send" title="Store all 20 slots to the current RAM range on Matrix-1000 (Option-click to Store Group To… a different range; Memory Protect must be OFF)">
+            Store Group
           </button>
-          <button id="btn-fetch-bank" class="btn btn-secondary" title="Fetch all 20 slots from the target RAM group on Matrix-1000">
-            Fetch Bank
+          <button id="btn-fetch-bank" class="btn btn-secondary" title="Re-fetch all 20 slots in the current RAM range from Matrix-1000">
+            Fetch Group
           </button>
         </div>
 
@@ -204,13 +204,13 @@
 
         <div class="bank-file-actions">
           <div class="bank-action-row">
-            <button id="btn-bank-open" class="btn btn-mini" title="Open a .m1000bank.json or .syx bank from your music drive">
+            <button id="btn-bank-open" class="btn btn-mini" title="Open a .m1000bank.json or .syx patch group from your music drive">
               Open…
             </button>
-            <button id="btn-bank-save" class="btn btn-mini btn-bank-save" title="Save bank to disk (Cmd/Ctrl+S)">
+            <button id="btn-bank-save" class="btn btn-mini btn-bank-save" title="Save patch group to disk (Cmd/Ctrl+S)">
               Save
             </button>
-            <button id="btn-bank-save-as" class="btn btn-mini" title="Save a new dated bank JSON file to disk">
+            <button id="btn-bank-save-as" class="btn btn-mini" title="Save a new dated patch group JSON file to disk">
               Save As…
             </button>
             <button id="btn-bank-export-syx" class="btn btn-mini" title="Export all 20 slots as a 5,500-byte .syx file">
@@ -218,10 +218,10 @@
             </button>
           </div>
           <div class="bank-action-row">
-            <button id="btn-stash-new" class="btn btn-mini btn-stash" title="Archive this group of 20 with today's date and start fresh">
+            <button id="btn-stash-new" class="btn btn-mini btn-stash" title="Archive this patch group with today's date and start fresh">
               Archive &amp; New
             </button>
-            <button id="btn-open-archive" class="btn btn-mini btn-archive" title="Browse archived banks or open an old bank file to audition and pull patches">
+            <button id="btn-open-archive" class="btn btn-mini btn-archive" title="Browse archived patch groups or open a file from disk to audition and pull patches">
               Archive (<span id="archive-count">0</span>)
             </button>
           </div>
@@ -469,6 +469,29 @@
     </form>
   </dialog>
 
+  <!-- ================= STORE GROUP TO RANGE DIALOG (OPTION-CLICK) ================= -->
+  <dialog id="store-group-dialog" class="modal-dialog modal-compact">
+    <form method="dialog" class="modal-shell" id="store-group-form">
+      <div class="modal-header">
+        <div>
+          <h2>Store Patch Group To…</h2>
+          <p class="modal-subtitle">Write all 20 slots in this patch group to any Matrix-1000 RAM range (000–199).</p>
+        </div>
+      </div>
+      <div class="stash-body">
+        <div class="control-group">
+          <label for="store-group-range-select">Destination RAM Range</label>
+          <select id="store-group-range-select"></select>
+        </div>
+        <p class="dialog-hint">Overwrites the chosen 20-slot range on Matrix-1000. Ensure <strong>Memory Protect (Ext. Funct. #6)</strong> is OFF.</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-store-group-cancel" class="btn btn-subtle">Cancel</button>
+        <button type="submit" class="btn btn-primary">Store Group</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- ================= FETCH FROM MATRIX-1000 DIALOG ================= -->
   <dialog id="fetch-dialog" class="modal-dialog modal-compact">
     <div class="modal-shell">
@@ -532,8 +555,8 @@
     <div class="modal-shell">
       <div class="modal-header">
         <div>
-          <h2>Bank Archive &amp; Patch Browser</h2>
-          <p class="modal-subtitle">Audition old patches straight into the Matrix-1000 Edit Buffer (0DH) or pull favorites into your active 20-slot group.</p>
+          <h2>Group Archive &amp; Patch Browser</h2>
+          <p class="modal-subtitle">Audition old patches straight into the Matrix-1000 Edit Buffer (0DH) or pull favorites into your active 20-slot patch group.</p>
         </div>
         <button id="btn-close-browser" class="btn btn-subtle" aria-label="Close">Close</button>
       </div>
@@ -544,7 +567,7 @@
           <select id="browser-dest-slot"></select>
         </div>
 
-        <button id="btn-browser-open-file" class="btn btn-secondary" title="Browse a .json or .syx Matrix-1000 bank from your music drive without replacing your active bank">
+        <button id="btn-browser-open-file" class="btn btn-secondary" title="Browse a .json or .syx Matrix-1000 patch group from your music drive without replacing your active group">
           Open File from Disk…
         </button>
         <input type="file" id="file-browser-ref" accept=".json,.syx,.bin,application/json,application/octet-stream" class="hidden" />
@@ -552,20 +575,20 @@
 
       <div class="browser-split">
         <div class="browser-list-col">
-          <div class="browser-col-title">Saved &amp; Opened Banks</div>
+          <div class="browser-col-title">Saved &amp; Opened Groups</div>
           <div id="browser-bank-list" class="browser-bank-list"></div>
         </div>
         <div class="browser-slots-col">
           <div class="browser-slots-header">
             <div>
-              <strong id="browser-selected-title">Select a bank</strong>
+              <strong id="browser-selected-title">Select a group</strong>
               <span id="browser-selected-meta" class="browser-meta"></span>
             </div>
             <div class="browser-slots-actions">
-              <button id="btn-browser-load-whole" class="btn btn-mini" disabled title="Replace your active working bank with this entire 20-slot bank">
-                Load Entire Bank
+              <button id="btn-browser-load-whole" class="btn btn-mini" disabled title="Replace your active working group with this entire 20-slot group">
+                Load Entire Group
               </button>
-              <button id="btn-browser-delete" class="btn btn-mini btn-danger" disabled title="Delete this archived bank from local browser storage">
+              <button id="btn-browser-delete" class="btn btn-mini btn-danger" disabled title="Delete this archived group from local browser storage">
                 Delete
               </button>
             </div>
@@ -582,7 +605,7 @@
       <div class="modal-header">
         <div>
           <h2>Archive Group &amp; Start Fresh 20</h2>
-          <p class="modal-subtitle">Saves a dated snapshot to your local Bank Archive, optionally saves a backup copy to disk, and starts a fresh 20-slot batch.</p>
+          <p class="modal-subtitle">Saves a dated snapshot to your local Group Archive, optionally saves a backup copy to disk, and starts a fresh 20-slot patch group.</p>
         </div>
       </div>
       <div class="stash-body">
@@ -591,7 +614,7 @@
           <input type="text" id="stash-archive-name" class="text-input" maxlength="60" required />
         </div>
         <div class="control-group">
-          <label for="stash-next-name">New Working Bank Name</label>
+          <label for="stash-next-name">New Working Group Name</label>
           <input type="text" id="stash-next-name" class="text-input" maxlength="48" required />
         </div>
         <label class="stash-check">

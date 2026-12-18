@@ -8,21 +8,44 @@
  */
 
 export function createUnsavedDialog(dialogEl) {
+  const titleEl = dialogEl.querySelector('.modal-header h2');
   const msgEl = dialogEl.querySelector('[data-role="unsaved-msg"]');
   const btnStoreOrigin = dialogEl.querySelector('[data-action="store-origin"]');
   const btnStoreAs = dialogEl.querySelector('[data-action="store-as"]');
   const btnDiscard = dialogEl.querySelector('[data-action="discard"]');
   const btnCancel = dialogEl.querySelector('[data-action="cancel"]');
 
-  return function promptUnsaved({ originLabel, writableOriginLabel = null, nextActionLabel = 'switch patches' }) {
+  return function promptUnsaved({
+    title = 'Unsaved Scratch Changes',
+    message = null,
+    originLabel = '',
+    writableOriginLabel = null,
+    nextActionLabel = 'switch patches',
+    primaryLabel = null,
+    secondaryLabel = 'Store To…',
+    discardLabel = 'Discard Changes',
+  }) {
     return new Promise((resolve) => {
-      msgEl.textContent = `Scratch buffer (${originLabel}) has unsaved edits. What would you like to do before you ${nextActionLabel}?`;
+      if (titleEl) titleEl.textContent = title;
+      msgEl.textContent =
+        message ||
+        `Scratch buffer (${originLabel}) has unsaved edits. What would you like to do before you ${nextActionLabel}?`;
 
-      if (writableOriginLabel) {
-        btnStoreOrigin.textContent = `Store to ${writableOriginLabel}`;
+      btnDiscard.textContent = discardLabel;
+
+      const resolvedPrimary = primaryLabel ?? (writableOriginLabel ? `Store to ${writableOriginLabel}` : null);
+      if (resolvedPrimary) {
+        btnStoreOrigin.textContent = resolvedPrimary;
         btnStoreOrigin.classList.remove('hidden');
       } else {
         btnStoreOrigin.classList.add('hidden');
+      }
+
+      if (secondaryLabel) {
+        btnStoreAs.textContent = secondaryLabel;
+        btnStoreAs.classList.remove('hidden');
+      } else {
+        btnStoreAs.classList.add('hidden');
       }
 
       let settled = false;
@@ -58,7 +81,7 @@ export function createUnsavedDialog(dialogEl) {
       dialogEl.addEventListener('cancel', onNativeCancel);
 
       dialogEl.showModal();
-      (writableOriginLabel ? btnStoreOrigin : btnStoreAs).focus();
+      (resolvedPrimary ? btnStoreOrigin : secondaryLabel ? btnStoreAs : btnCancel).focus();
     });
   };
 }

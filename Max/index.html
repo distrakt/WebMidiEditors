@@ -56,8 +56,8 @@
     <!-- ================= UNIFIED SCRATCH & STORE TOOLBAR ================= -->
     <section class="toolbar" aria-label="Scratch Buffer and Store Controls">
       <div class="toolbar-left">
-        <button id="btn-toggle-sidebar" class="btn btn-subtle" title="Show/hide RAM Bank sidebar" aria-pressed="true">
-          &#9776; Bank
+        <button id="btn-toggle-sidebar" class="btn btn-subtle" title="Show/hide Patch Group sidebar" aria-pressed="true">
+          &#9776; Group
         </button>
 
         <div class="led-display" aria-live="polite">
@@ -154,11 +154,11 @@
 
     <!-- ================= MAIN WORKSPACE (BANK SIDEBAR + SYNTH PANEL) ================= -->
     <div class="workspace-layout" id="workspace-layout">
-      <!-- 19-SLOT RAM BANK SIDEBAR (80–98; #99 RESERVED FOR LIVE SCRATCH) -->
-      <aside class="bank-sidebar" id="bank-sidebar" aria-label="RAM Bank Manager (Slots 80–98)">
+      <!-- 19-SLOT PATCH GROUP SIDEBAR (80–98; #99 RESERVED FOR LIVE SCRATCH) -->
+      <aside class="bank-sidebar" id="bank-sidebar" aria-label="Patch Group Manager (Slots 80–98)">
         <div class="bank-header">
           <div class="bank-title-row">
-            <span class="bank-eyebrow">RAM BANK 80–98</span>
+            <span class="bank-eyebrow">PATCH GROUP (80–98)</span>
             <span class="bank-count" id="bank-slot-count">1 / 19</span>
           </div>
           <input
@@ -166,11 +166,11 @@
             id="bank-name-input"
             class="bank-name-input"
             maxlength="48"
-            placeholder="Bank name…"
-            aria-label="Working bank name"
+            placeholder="Group name…"
+            aria-label="Working patch group name"
           />
           <div class="bank-file-row">
-            <span class="bank-file-pill" id="bank-file-status" title="Disk file linked to this working bank">
+            <span class="bank-file-pill" id="bank-file-status" title="Disk file linked to this working patch group">
               Local auto-save
             </span>
           </div>
@@ -178,10 +178,10 @@
 
         <div class="bank-hw-actions">
           <button id="btn-send-bank" class="btn btn-bank-send" title="Store all 19 user RAM slots (80–98) to MAX via SysEx">
-            Store Bank
+            Store Group
           </button>
           <button id="btn-fetch-bank" class="btn btn-secondary" title="Fetch RAM slots 80–98 from MAX over MIDI In">
-            Fetch Bank
+            Fetch Group
           </button>
         </div>
 
@@ -193,7 +193,7 @@
         <div class="bank-slot-list" id="bank-slot-list" role="listbox" aria-label="RAM Slots 80 to 98"></div>
 
         <div class="bank-reserved-note" title="MAX has no direct SysEx-to-Scratchpad command, so slot #99 is reserved for live auditioning. Also note MAX RAM clears on power-off.">
-          Slot #99 reserved for live Scratchpad &middot; MAX RAM (80–99) clears on power-off — Save your bank to disk.
+          Slot #99 reserved for live Scratchpad &middot; MAX RAM (80–99) clears on power-off — Save your group to disk.
         </div>
 
         <div class="bank-slot-tools">
@@ -204,10 +204,10 @@
 
         <div class="bank-file-actions">
           <div class="bank-action-row">
-            <button id="btn-bank-open" class="btn btn-mini" title="Open a .maxbank.json or .syx bank from your music drive">
+            <button id="btn-bank-open" class="btn btn-mini" title="Open a .maxbank.json or .syx patch group from your music drive">
               Open…
             </button>
-            <button id="btn-bank-save" class="btn btn-mini btn-bank-save" title="Save bank to disk (Cmd/Ctrl+S)">
+            <button id="btn-bank-save" class="btn btn-mini btn-bank-save" title="Save patch group to disk (Cmd/Ctrl+S)">
               Save
             </button>
             <button id="btn-bank-save-as" class="btn btn-mini" title="Save a new dated .maxbank.json file to disk">
@@ -218,10 +218,10 @@
             </button>
           </div>
           <div class="bank-action-row">
-            <button id="btn-stash-new" class="btn btn-mini btn-stash" title="Archive this bank with today's date and start fresh">
+            <button id="btn-stash-new" class="btn btn-mini btn-stash" title="Archive this patch group with today's date and start fresh">
               Archive &amp; New
             </button>
-            <button id="btn-open-archive" class="btn btn-mini btn-archive" title="Browse archived banks or open an old bank file to audition and pull patches">
+            <button id="btn-open-archive" class="btn btn-mini btn-archive" title="Browse archived patch groups or open a file from disk to audition and pull patches">
               Archive (<span id="archive-count">0</span>)
             </button>
           </div>
@@ -429,8 +429,8 @@
     <div class="modal-shell">
       <div class="modal-header">
         <div>
-          <h2>Bank Archive &amp; Patch Browser</h2>
-          <p class="modal-subtitle">Audition old patches in MAX Scratchpad (#99) or pull favorites into your active RAM bank.</p>
+          <h2>Group Archive &amp; Patch Browser</h2>
+          <p class="modal-subtitle">Audition old patches in MAX Scratchpad (#99) or pull favorites into your active patch group.</p>
         </div>
         <button id="btn-close-browser" class="btn btn-subtle" aria-label="Close">Close</button>
       </div>
@@ -441,7 +441,7 @@
           <select id="browser-dest-slot"></select>
         </div>
 
-        <button id="btn-browser-open-file" class="btn btn-secondary" title="Browse a .json or .syx bank from your music drive without replacing your active bank">
+        <button id="btn-browser-open-file" class="btn btn-secondary" title="Browse a .json or .syx patch group from your music drive without replacing your active group">
           Open File from Disk…
         </button>
         <input type="file" id="file-browser-ref" accept=".json,.syx,.bin,application/json,application/octet-stream" class="hidden" />
@@ -449,20 +449,20 @@
 
       <div class="browser-split">
         <div class="browser-list-col">
-          <div class="browser-col-title">Saved &amp; Opened Banks</div>
+          <div class="browser-col-title">Saved &amp; Opened Groups</div>
           <div id="browser-bank-list" class="browser-bank-list"></div>
         </div>
         <div class="browser-slots-col">
           <div class="browser-slots-header">
             <div>
-              <strong id="browser-selected-title">Select a bank</strong>
+              <strong id="browser-selected-title">Select a group</strong>
               <span id="browser-selected-meta" class="browser-meta"></span>
             </div>
             <div class="browser-slots-actions">
-              <button id="btn-browser-load-whole" class="btn btn-mini" disabled title="Replace your active working bank with this entire bank">
-                Load Entire Bank
+              <button id="btn-browser-load-whole" class="btn btn-mini" disabled title="Replace your active working group with this entire group">
+                Load Entire Group
               </button>
-              <button id="btn-browser-delete" class="btn btn-mini btn-danger" disabled title="Delete this archived bank from local browser storage">
+              <button id="btn-browser-delete" class="btn btn-mini btn-danger" disabled title="Delete this archived group from local browser storage">
                 Delete
               </button>
             </div>
@@ -478,8 +478,8 @@
     <form method="dialog" class="modal-shell" id="stash-form">
       <div class="modal-header">
         <div>
-          <h2>Archive Bank &amp; Start Fresh</h2>
-          <p class="modal-subtitle">Saves a dated snapshot to your local Bank Archive, optionally saves a backup copy to disk, and clears slots 80–98.</p>
+          <h2>Archive Group &amp; Start Fresh</h2>
+          <p class="modal-subtitle">Saves a dated snapshot to your local Group Archive, optionally saves a backup copy to disk, and clears slots 80–98.</p>
         </div>
       </div>
       <div class="stash-body">
@@ -488,7 +488,7 @@
           <input type="text" id="stash-archive-name" class="text-input" maxlength="60" required />
         </div>
         <div class="control-group">
-          <label for="stash-next-name">New Working Bank Name</label>
+          <label for="stash-next-name">New Working Group Name</label>
           <input type="text" id="stash-next-name" class="text-input" maxlength="48" required />
         </div>
         <label class="stash-check">

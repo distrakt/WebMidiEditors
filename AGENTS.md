@@ -29,15 +29,17 @@ Unified Layout & Visual Theme
 
 Dark rack-mount .chassis with wood side cheeks, red top accent stripe, amber/red/green LEDs, monospace readouts.
 Header: Brand badge + MIDI In / Out / Channel / Refresh / Status pill.
-Scratch & Store Toolbar: ☰ Bank toggle · LED readout (RAM/ROM/SCR) · From: origin pill + ● Edited badge · Patch Name input · Fetch… · (right) Resend · Store to #XXX (when writable) · Store To… (re-editable name + slot picker).
-Utility Strip: Revert · ♪ Audition C4 · Qwerty Play checkbox + octave −/+ · Init templates · Randomize · Import .syx · Export .syx · status toast.
-Left Bank Sidebar (~19–20 slots at a time; large-RAM synths add a Target RAM 20-slot group selector): Bank name, disk-link status, Store Bank / Fetch Bank, slot list (click loads to Scratch, dbl-click/✎ renames, drag swaps), Copy/Paste/Clear, disk buttons (Open…, Save, Save As…, Export .syx), local shelf (Archive & New, Archive (N)).
+Toolbar: ☰ Group toggle · LED readout (RAM/ROM/SCR) · From: origin pill + ● Edited badge · Patch Name input · Fetch… · (right) Resend · Store to #XXX (when writable) · Store To… (re-editable name + slot picker).
+Utility Strip: Revert · ♪ Audition C4 · Qwerty Play checkbox + octave −/+ · (optional Follow Knobs) · Init templates · Randomize · Import .syx · Export .syx · status toast.
+Left Patch Group Sidebar (~19–20 slots at a time; large-RAM synths add a Target RAM range selector): Group name, disk-link status, Store Group / Fetch Group, slot list (click loads to Scratch, dbl-click/✎ renames, drag swaps), Copy/Paste/Clear, disk buttons (Open…, Save, Save As…, Export .syx), local shelf (Archive & New, Archive (N)).
 Bottom Drawer: Collapsible SysEx Inspector & MIDI Traffic log.
 
 Strict Nomenclature
 
+Bank: Reserved strictly for the synth's hardware MIDI banks (Bank 0–9, Bank A–D, selected via Bank Select).
+Patch Group / Group: Our ~19–20 slot sidebar working collection, disk files, and archives (☰ Group, PATCH GROUP, Store Group, Fetch Group, Group Archive, Load Entire Group).
 Live Scratchpad: Resend (plus implicit live parameter sends).
-Synth RAM / Slots: Fetch…, Fetch Bank, Store to #XXX, Store To…, Store Bank (include hardware caveats like MAX volatile RAM clearing on power-off or Matrix-1000 Memory Protect).
+Synth RAM / Slots: Fetch…, Fetch Group, Store to #XXX, Store To…, Store Group (include hardware caveats like MAX volatile RAM clearing on power-off, Matrix-1000 Memory Protect, or Pro-800 FW 1.4.4+ & D99 Scratch).
 Disk Files: Open…, Save, Save As…, Import .syx, Export .syx.
 Browser Local Snapshots: Archive & New, Archive (N).
 

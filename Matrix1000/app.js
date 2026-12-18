@@ -182,6 +182,11 @@ const el = {
   storeNameInput: document.getElementById('store-name-input'),
   btnStoreCancel: document.getElementById('btn-store-cancel'),
 
+  storeGroupDialog: document.getElementById('store-group-dialog'),
+  storeGroupForm: document.getElementById('store-group-form'),
+  storeGroupRangeSelect: document.getElementById('store-group-range-select'),
+  btnStoreGroupCancel: document.getElementById('btn-store-group-cancel'),
+
   fetchDialog: document.getElementById('fetch-dialog'),
   fetchBankSelect: document.getElementById('fetch-bank-select'),
   fetchPatchSelect: document.getElementById('fetch-patch-select'),
@@ -337,6 +342,11 @@ function populateStaticSelects() {
     opt.value = String(g.id);
     opt.textContent = g.label;
     el.ramGroupSelect.appendChild(opt);
+
+    const opt2 = document.createElement('option');
+    opt2.value = String(g.id);
+    opt2.textContent = g.label;
+    el.storeGroupRangeSelect.appendChild(opt2);
   }
 
   for (let i = 0; i < GROUP_SIZE; i++) {
@@ -1376,11 +1386,11 @@ async function sendWholeGroupToHardware() {
     sendPatchToEditBuffer(state.patch, state.origin.label, { quiet: true });
     saveWorkingBank(state.workingBank);
     renderBankSidebar();
-    logMidi('tx', `Stored 20-slot RAM bank ${g.label} to Matrix-1000`);
+    logMidi('tx', `Stored 20-slot patch group ${g.label} to Matrix-1000`);
     setActionStatus(`Stored ${g.label} to Matrix-1000 (ensure Memory Protect is OFF)`, 'ok');
   } catch (err) {
-    logMidi('err', `Bank store error: ${err.message}`);
-    setActionStatus(`Store Bank failed: ${err.message}`, 'error');
+    logMidi('err', `Group store error: ${err.message}`);
+    setActionStatus(`Store Group failed: ${err.message}`, 'error');
   } finally {
     state.bankTransferActive = false;
     el.btnSendBank.disabled = false;
@@ -1418,7 +1428,7 @@ async function fetchWholeGroupFromHardware() {
   }
   if (!ensureMidiOut()) return;
   if (!state.midiIn) {
-    setActionStatus('Select a MIDI In port (Matrix-1000 MIDI OUT) to Fetch Bank', 'error');
+    setActionStatus('Select a MIDI In port (Matrix-1000 MIDI OUT) to Fetch Group', 'error');
     return;
   }
 
@@ -1456,7 +1466,9 @@ async function fetchWholeGroupFromHardware() {
     }
 
     if (fetched > 0) {
-      markBankModified(true);
+      saveWorkingBank(state.workingBank);
+      state.fileDirty = false;
+      updateBankFileStatus();
       renderBankSidebar();
       setActionStatus(
         state.bankTransferCancel
@@ -1472,7 +1484,7 @@ async function fetchWholeGroupFromHardware() {
     state.bankTransferActive = false;
     state.bankTransferCancel = false;
     el.btnSendBank.disabled = false;
-    el.btnFetchBank.textContent = 'Fetch Bank';
+    el.btnFetchBank.textContent = 'Fetch Group';
     setTimeout(() => setBankProgress(false), 700);
   }
 }
@@ -1536,7 +1548,7 @@ async function openBankFromFileObject(file, handle = null) {
     } else {
       const bank = parseBankJson(await file.text());
       loadBankIntoWorkspace(bank, handle, handle ? file.name : '');
-      setActionStatus(`Opened bank "${bank.name}" from ${file.name}`, 'ok');
+      setActionStatus(`Opened group "${bank.name}" from ${file.name}`, 'ok');
     }
   } catch (err) {
     setActionStatus(`Could not open ${file.name}: ${err.message}`, 'error');
@@ -1544,7 +1556,7 @@ async function openBankFromFileObject(file, handle = null) {
 }
 
 async function openBankFromDisk() {
-  if (!(await guardUnsavedChanges('open another bank'))) return;
+  if (!(await guardUnsavedChanges('open another group'))) return;
   if (supportsFileSystemAccess()) {
     try {
       const { handle, file } = await pickOpenBankFile();
@@ -1571,7 +1583,7 @@ async function saveBankToDisk(forceSaveAs = false) {
       state.fileDirty = false;
       saveRememberedFileHandle(handle);
       updateBankFileStatus();
-      setActionStatus(`Saved bank to ${handle.name}`, 'ok');
+      setActionStatus(`Saved group to ${handle.name}`, 'ok');
       return true;
     } catch (err) {
       if (err.name === 'AbortError') return false;
@@ -1598,11 +1610,11 @@ function exportWholeGroupSyx() {
 
 // ==================== STASH & ARCHIVE / BORROW BROWSER ====================
 async function openStashDialog() {
-  if (!(await guardUnsavedChanges('stash this group'))) return;
+  if (!(await guardUnsavedChanges('archive this group'))) return;
   const today = todayDateString();
-  const cur = (state.workingBank.name || 'Matrix Bank').trim();
+  const cur = (state.workingBank.name || 'Matrix Group').trim();
   el.stashArchiveName.value = /^\d{4}-\d{2}-\d{2}/.test(cur) ? cur : `${today} ${cur}`;
-  el.stashNextName.value = `${today} Matrix Bank`;
+  el.stashNextName.value = `${today} Matrix Group`;
   el.stashDialog.showModal();
   el.stashArchiveName.focus();
   el.stashArchiveName.select();
@@ -1660,7 +1672,7 @@ function renderBankBrowser() {
 
   if (all.length === 0) {
     el.browserBankList.innerHTML =
-      '<div class="browser-empty-msg">No archived banks yet.<br/>Use <strong>Stash &amp; New</strong> or <strong>Open File from Disk…</strong>.</div>';
+      '<div class="browser-empty-msg">No archived groups yet.<br/>Use <strong>Archive &amp; New</strong> or <strong>Open File from Disk…</strong>.</div>';
   } else {
     for (const b of all) {
       const btn = document.createElement('button');
@@ -1679,11 +1691,11 @@ function renderBankBrowser() {
   el.browserPatchList.innerHTML = '';
 
   if (!selected) {
-    el.browserSelectedTitle.textContent = 'Select a bank';
+    el.browserSelectedTitle.textContent = 'Select a group';
     el.browserSelectedMeta.textContent = '';
     el.btnBrowserLoadWhole.disabled = true;
     el.btnBrowserDelete.disabled = true;
-    el.browserPatchList.innerHTML = '<div class="browser-empty-msg">Choose a bank on the left, or open any saved file from disk.</div>';
+    el.browserPatchList.innerHTML = '<div class="browser-empty-msg">Choose a group on the left, or open any saved file from disk.</div>';
     return;
   }
 
@@ -1732,7 +1744,7 @@ function renderBankBrowser() {
       markBankModified(true);
       renderBankSidebar();
       const addr = slotToHardwareAddress(state.workingBank.groupId, targetIdx);
-      setActionStatus(`Pulled "${target.name}" into bank #${formatPatch3(addr.bank, addr.patchNum)}`, 'ok');
+      setActionStatus(`Pulled "${target.name}" into group slot #${formatPatch3(addr.bank, addr.patchNum)}`, 'ok');
       for (let next = targetIdx + 1; next < GROUP_SIZE; next++) {
         if (state.workingBank.slots[next].empty) { el.browserDestSlot.value = String(next); break; }
       }
@@ -1890,7 +1902,8 @@ function bindEvents() {
     ensureMidiOut,
     sendRawMidi,
     setStatus: setActionStatus,
-    isBlockingModalOpen: () => el.stashDialog.open || el.storeDialog.open || el.unsavedDialog.open,
+    isBlockingModalOpen: () =>
+      el.stashDialog.open || el.storeDialog.open || el.storeGroupDialog.open || el.unsavedDialog.open,
     isEscapeBlocked: () => el.bankBrowserDialog.open || el.fetchDialog.open,
     elements: {
       chkKbdPlay: el.chkKbdPlay,
@@ -1917,17 +1930,96 @@ function bindEvents() {
     markBankModified(true);
   });
 
-  el.ramGroupSelect.addEventListener('change', () => {
-    state.workingBank.groupId = Number(el.ramGroupSelect.value);
+  el.ramGroupSelect.addEventListener('change', async () => {
+    const prevId = state.workingBank.groupId;
+    const nextGroup = getGroupInfo(Number(el.ramGroupSelect.value));
     el.ramGroupSelect.blur();
-    for (let i = 0; i < GROUP_SIZE; i++) state.workingBank.slots[i].synced = false;
-    markBankModified(true);
+    if (nextGroup.id === prevId) return;
+    if (state.bankTransferActive) {
+      el.ramGroupSelect.value = String(prevId);
+      return;
+    }
+
+    if (!(await guardUnsavedChanges(`switch to ${nextGroup.label}`))) {
+      el.ramGroupSelect.value = String(prevId);
+      return;
+    }
+
+    if (state.fileDirty) {
+      const curGroup = getGroupInfo(prevId);
+      const choice = await promptUnsaved({
+        title: 'Unsaved Patch Group Changes',
+        message: `Patch group "${state.workingBank.name}" (${curGroup.label}) has unsaved local edits. What would you like to do before you switch to ${nextGroup.label}?`,
+        primaryLabel: state.midiOut ? 'Store Group' : null,
+        secondaryLabel: 'Save to Disk…',
+        discardLabel: 'Discard Changes',
+      });
+      if (choice === 'cancel') {
+        el.ramGroupSelect.value = String(prevId);
+        return;
+      }
+      if (choice === 'store-origin') {
+        await sendWholeGroupToHardware();
+      } else if (choice === 'store-as') {
+        const saved = await saveBankToDisk(false);
+        if (!saved) {
+          el.ramGroupSelect.value = String(prevId);
+          return;
+        }
+      }
+    }
+
+    // Clear previous group's phantom names immediately and switch to new range
+    const fresh = createEmptyBank(nextGroup.label, nextGroup.id);
+    for (let i = 0; i < GROUP_SIZE; i++) {
+      fresh.slots[i] = createEmptySlot(i, null);
+    }
+    state.workingBank = fresh;
+    state.activeFileHandle = null;
+    state.activeFileName = '';
+    state.fileDirty = false;
+    saveWorkingBank(state.workingBank);
+    updateBankFileStatus();
     renderBankSidebar();
-    setActionStatus(`Target RAM range set to ${getGroupInfo(state.workingBank.groupId).label}`);
+
+    if (state.midiIn && state.midiOut) {
+      await fetchWholeGroupFromHardware();
+    } else {
+      setActionStatus(`Switched to ${nextGroup.label} (connect MIDI In & Out to fetch)`);
+    }
   });
 
-  el.btnSendBank.addEventListener('click', sendWholeGroupToHardware);
+  el.btnSendBank.addEventListener('click', (e) => {
+    if (e.altKey && !state.bankTransferActive) {
+      el.storeGroupRangeSelect.value = String(state.workingBank.groupId);
+      el.storeGroupDialog.showModal();
+      el.storeGroupRangeSelect.focus();
+      return;
+    }
+    sendWholeGroupToHardware();
+  });
   el.btnFetchBank.addEventListener('click', fetchWholeGroupFromHardware);
+
+  el.btnStoreGroupCancel.addEventListener('click', () => el.storeGroupDialog.close());
+  el.storeGroupForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const targetGroup = getGroupInfo(Number(el.storeGroupRangeSelect.value));
+    el.storeGroupDialog.close();
+    state.workingBank.groupId = targetGroup.id;
+    saveWorkingBank(state.workingBank);
+    renderBankSidebar();
+    sendWholeGroupToHardware();
+  });
+
+  // Live Option/Alt preview on Store Group button
+  const updateAltStoreLabel = (altDown) => {
+    if (!state.bankTransferActive) {
+      el.btnSendBank.textContent = altDown ? 'Store Group To…' : 'Store Group';
+    }
+  };
+  window.addEventListener('keydown', (e) => { if (e.key === 'Alt') updateAltStoreLabel(true); });
+  window.addEventListener('keyup', (e) => { if (e.key === 'Alt') updateAltStoreLabel(false); });
+  window.addEventListener('blur', () => updateAltStoreLabel(false));
 
   el.btnCopySlot.addEventListener('click', () => {
     state.copiedSlot = { label: state.origin.label, patch: clonePatch(state.patch) };
@@ -1990,11 +2082,26 @@ function bindEvents() {
   el.btnBrowserLoadWhole.addEventListener('click', async () => {
     const selected = getAllBrowserBanks().find((b) => b.id === state.selectedBrowserBankId);
     if (!selected) return;
-    if (!(await guardUnsavedChanges(`load bank "${selected.name}"`))) return;
-    if (state.fileDirty && !confirm(`Replace your current bank ("${state.workingBank.name}") with "${selected.name}"?`)) return;
+    if (!(await guardUnsavedChanges(`load group "${selected.name}"`))) return;
+    if (state.fileDirty) {
+      const choice = await promptUnsaved({
+        title: 'Unsaved Patch Group Changes',
+        message: `Patch group "${state.workingBank.name}" has unsaved local edits. What would you like to do before you load "${selected.name}"?`,
+        primaryLabel: state.midiOut ? 'Store Group' : null,
+        secondaryLabel: 'Save to Disk…',
+        discardLabel: 'Discard Changes',
+      });
+      if (choice === 'cancel') return;
+      if (choice === 'store-origin') {
+        await sendWholeGroupToHardware();
+      } else if (choice === 'store-as') {
+        const saved = await saveBankToDisk(false);
+        if (!saved) return;
+      }
+    }
     loadBankIntoWorkspace(parseBankJson(serializeBankJson(selected)), null, '');
     el.bankBrowserDialog.close();
-    setActionStatus(`Loaded bank "${selected.name}" into workspace`, 'ok');
+    setActionStatus(`Loaded group "${selected.name}" into workspace`, 'ok');
   });
   el.btnBrowserDelete.addEventListener('click', () => {
     const selected = state.archives.find((b) => b.id === state.selectedBrowserBankId);

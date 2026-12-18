@@ -1183,7 +1183,7 @@ async function fetchWholeBankFromMax() {
   }
   if (!ensureMidiOut()) return;
   if (!state.midiIn) {
-    setActionStatus('Select a MIDI In port (MAX MIDI OUT) to Fetch Bank', 'error');
+    setActionStatus('Select a MIDI In port (MAX MIDI OUT) to Fetch Group', 'error');
     return;
   }
 
@@ -1229,7 +1229,7 @@ async function fetchWholeBankFromMax() {
     state.bankTransferActive = false;
     state.bankTransferCancel = false;
     el.btnSendBank.disabled = false;
-    el.btnFetchBank.textContent = 'Fetch Bank';
+    el.btnFetchBank.textContent = 'Fetch Group';
     setTimeout(() => setBankProgress(false), 700);
   }
 }
@@ -1296,7 +1296,7 @@ async function openBankFromFileObject(file, handle = null) {
     } else {
       const bank = parseBankJson(await file.text());
       loadBankIntoWorkspace(bank, handle, handle ? file.name : '');
-      setActionStatus(`Opened bank "${bank.name}" from ${file.name}`, 'ok');
+      setActionStatus(`Opened group "${bank.name}" from ${file.name}`, 'ok');
     }
   } catch (err) {
     setActionStatus(`Could not open ${file.name}: ${err.message}`, 'error');
@@ -1304,7 +1304,7 @@ async function openBankFromFileObject(file, handle = null) {
 }
 
 async function openBankFromDisk() {
-  if (!(await guardUnsavedChanges('open another bank'))) return;
+  if (!(await guardUnsavedChanges('open another group'))) return;
   if (supportsFileSystemAccess()) {
     try {
       const { handle, file } = await pickOpenBankFile();
@@ -1331,7 +1331,7 @@ async function saveBankToDisk(forceSaveAs = false) {
       state.fileDirty = false;
       saveRememberedFileHandle(handle);
       updateBankFileStatus();
-      setActionStatus(`Saved bank to ${handle.name}`, 'ok');
+      setActionStatus(`Saved group to ${handle.name}`, 'ok');
       return true;
     } catch (err) {
       if (err.name === 'AbortError') return false;
@@ -1351,16 +1351,16 @@ function exportWholeBankSyx() {
   const bytes = encodeBankSysEx(state.workingBank);
   const filename = `${sanitizeFilename(state.workingBank.name)}-ram-80-98.syx`;
   triggerDownload(filename, bytes, 'application/octet-stream');
-  setActionStatus(`Exported 19-slot SysEx bank (${bytes.length} bytes) -> ${filename}`, 'ok');
+  setActionStatus(`Exported 19-slot SysEx group (${bytes.length} bytes) -> ${filename}`, 'ok');
 }
 
 // ==================== STASH & ARCHIVE / BORROW BROWSER ====================
 async function openStashDialog() {
-  if (!(await guardUnsavedChanges('stash this bank'))) return;
+  if (!(await guardUnsavedChanges('archive this group'))) return;
   const today = todayDateString();
-  const currentName = (state.workingBank.name || 'MAX Bank').trim();
+  const currentName = (state.workingBank.name || 'MAX Group').trim();
   el.stashArchiveName.value = /^\d{4}-\d{2}-\d{2}/.test(currentName) ? currentName : `${today} ${currentName}`;
-  el.stashNextName.value = `${today} Working Bank`;
+  el.stashNextName.value = `${today} MAX Group`;
   el.stashDialog.showModal();
   el.stashArchiveName.focus();
   el.stashArchiveName.select();
@@ -1368,8 +1368,8 @@ async function openStashDialog() {
 
 async function confirmStashAndNew(e) {
   e.preventDefault();
-  const archiveName = el.stashArchiveName.value.trim() || `${todayDateString()} MAX Bank`;
-  const nextName = el.stashNextName.value.trim() || `${todayDateString()} Working Bank`;
+  const archiveName = el.stashArchiveName.value.trim() || `${todayDateString()} MAX Group`;
+  const nextName = el.stashNextName.value.trim() || `${todayDateString()} MAX Group`;
   const shouldDownload = el.chkStashDownload.checked;
 
   const { snapshot, archives } = addBankToArchive(state.workingBank, archiveName);
@@ -1392,7 +1392,7 @@ async function confirmStashAndNew(e) {
   }
 
   loadBankIntoWorkspace(createEmptyBank(nextName), null, '');
-  setActionStatus(`Archived "${archiveName}" & started fresh bank`, 'ok');
+  setActionStatus(`Archived "${archiveName}" & started fresh group`, 'ok');
 }
 
 function getAllBrowserBanks() {
@@ -1418,7 +1418,7 @@ function renderBankBrowser() {
 
   if (all.length === 0) {
     el.browserBankList.innerHTML =
-      '<div class="browser-empty-msg">No archived banks yet.<br/>Use <strong>Stash &amp; New</strong> or <strong>Open File from Disk…</strong>.</div>';
+      '<div class="browser-empty-msg">No archived groups yet.<br/>Use <strong>Archive &amp; New</strong> or <strong>Open File from Disk…</strong>.</div>';
   } else {
     for (const b of all) {
       const btn = document.createElement('button');
@@ -1437,11 +1437,11 @@ function renderBankBrowser() {
   el.browserPatchList.innerHTML = '';
 
   if (!selected) {
-    el.browserSelectedTitle.textContent = 'Select a bank';
+    el.browserSelectedTitle.textContent = 'Select a group';
     el.browserSelectedMeta.textContent = '';
     el.btnBrowserLoadWhole.disabled = true;
     el.btnBrowserDelete.disabled = true;
-    el.browserPatchList.innerHTML = '<div class="browser-empty-msg">Choose a bank on the left, or open any saved file from disk.</div>';
+    el.browserPatchList.innerHTML = '<div class="browser-empty-msg">Choose a group on the left, or open any saved file from disk.</div>';
     return;
   }
 
@@ -1489,7 +1489,7 @@ function renderBankBrowser() {
       target.synced = false;
       markBankModified(true);
       renderBankSidebar();
-      setActionStatus(`Pulled "${target.name}" into bank RAM #${targetNum}`, 'ok');
+      setActionStatus(`Pulled "${target.name}" into group slot #${targetNum}`, 'ok');
       for (let next = targetNum + 1; next <= RAM_SLOT_MAX; next++) {
         if (state.workingBank.slots[next].empty) { el.browserDestSlot.value = String(next); break; }
       }
@@ -1519,7 +1519,7 @@ async function openReferenceBankFile(file) {
     state.sessionRefBanks.unshift(bank);
     state.selectedBrowserBankId = bank.id;
     renderBankBrowser();
-    setActionStatus(`Opened reference bank "${bank.name}"`, 'ok');
+    setActionStatus(`Opened reference group "${bank.name}"`, 'ok');
   } catch (err) {
     setActionStatus(`Could not read ${file.name}: ${err.message}`, 'error');
   }
