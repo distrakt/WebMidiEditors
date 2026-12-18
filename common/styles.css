@@ -490,6 +490,20 @@ html, body {
   color: var(--sci-amber);
 }
 
+.btn-compare.active {
+  background: rgba(72, 184, 240, 0.2);
+  border-color: var(--sci-cyan);
+  color: #c5ebff;
+  box-shadow: 0 0 10px rgba(72, 184, 240, 0.3);
+}
+
+.editor-comparing {
+  opacity: 0.52;
+  filter: saturate(0.7);
+  pointer-events: none;
+  transition: opacity 0.14s, filter 0.14s;
+}
+
 .kbd-controls {
   display: inline-flex;
   align-items: center;
@@ -1179,6 +1193,43 @@ html, body {
   border-radius: 3px;
   padding: 0 4px;
   line-height: 1.5;
+  transition: color 0.12s, background 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+
+.param-num.modified {
+  color: var(--sci-amber);
+  background: rgba(255, 159, 36, 0.14);
+  border-color: rgba(255, 159, 36, 0.58);
+  cursor: pointer;
+}
+
+.param-num.modified:hover {
+  background: rgba(255, 159, 36, 0.26);
+  box-shadow: 0 0 6px var(--sci-amber-glow);
+}
+
+.param-num.reverted {
+  color: #82bfa0;
+  background: rgba(105, 168, 134, 0.14);
+  border-color: rgba(105, 168, 134, 0.52);
+  cursor: pointer;
+}
+
+.param-num.reverted:hover {
+  background: rgba(105, 168, 134, 0.26);
+  box-shadow: 0 0 6px rgba(105, 168, 134, 0.35);
+}
+
+.param-num-mini {
+  display: none;
+  font-size: 9px;
+  padding: 0 3px;
+  line-height: 1.35;
+}
+
+.param-num-mini.modified,
+.param-num-mini.reverted {
+  display: inline-block;
 }
 
 .param-value {

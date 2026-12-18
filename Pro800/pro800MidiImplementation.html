@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Behringer PRO-800 — MIDI Implementation, Parameters, SysEx Map &amp; FW 1.4.6 Quirks</title>
+  <meta name="description"
+    content="Complete MIDI implementation, 11-bit CC MSB/LSB bit math, 64-parameter table, 173-byte SysEx patch map, and hardware-verified FW 1.4.6 quirks for the Behringer PRO-800 synthesizer." />
+  <style>
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      color: #060709;
+      background: #e6e8ec;
+    }
+
+    pre {
+      margin: 0 auto;
+      padding: 28px 32px 48px;
+      max-width: 114ch;
+      overflow-x: auto;
+      font-family: "Courier", Courier, ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: 13.5px;
+      line-height: 1.45;
+      tab-size: 4;
+    }
+  </style>
+</head>
+
+<body>
+  <pre>================================================================================
+BEHRINGER PRO-800 (FIRMWARE 1.3.6 – 1.4.6)
+MIDI IMPLEMENTATION, PARAMETER TABLE, SYSEX MAP &amp; HARDWARE QUIRKS
+================================================================================
+
+Sources: Behringer PRO-800 Quick Start Guide &amp; MIDI Implementation;
+         Community reverse-engineering (Sam Staton, Defros Eindhoven FW 1.4.6,
+         GliGli Prophet-600 lineage, Elektronauts);
+         Direct empirical hardware verification on a PRO-800 running FW 1.4.6.
+
+
+--------------------------------------------------------------------------------
+1. OVERVIEW &amp; MEMORY ARCHITECTURE
+--------------------------------------------------------------------------------
+
+The Behringer PRO-800 is an 8-voice polyphonic analog synthesizer derived from
+the Sequential Circuits Prophet-600 with GliGli firmware extensions.
+
+  Preset Flash Memory   : 400 user-writable slots organized as 4 MIDI banks of
+                          100 presets each:
+                            Bank A = slots   0 ..  99  (A00 .. A99, Bank CC0=0)
+                            Bank B = slots 100 .. 199  (B00 .. B99, Bank CC0=1)
+                            Bank C = slots 200 .. 299  (C00 .. C99, Bank CC0=2)
+                            Bank D = slots 300 .. 399  (D00 .. D99, Bank CC0=3)
+
+  No SysEx Edit Buffer  : Unlike synths with a dedicated SysEx edit-buffer dump
+                          opcode (e.g. Oberheim Matrix-1000 0DH), PRO-800 SysEx
+                          patch writes (opcode 78H) always target a numbered
+                          flash slot 0..399. Writing a slot does NOT audition it
+                          until selected via Bank Select + Program Change.
+
+  Editor Scratchpad     : This editor reserves slot D99 (slot 399, Bank D PC 99)
+                          as an atomic live Scratchpad: full-patch sends dump to
+                          D99 via SysEx 78H, wait ~45 ms, then send Bank D +
+                          PC 99 so the PRO-800 loads and plays it immediately.
+
+  Internal Resolution   : Continuous voice parameters are stored in SysEx as
+                          unsigned 16-bit little-endian integers (0..65535) and
+                          shown on the front-panel 3-digit LED as 000..999:
+                            display_999 ≈ round(u16 * 999 / 65535)
+
+Note on Notation:
+  Hex values are marked with H or 0x; decimal unless marked otherwise.
+  "n" = 0-based MIDI channel (0..15 for Channels 1..16).
+
+
+--------------------------------------------------------------------------------
+2. MIDI &amp; SYSTEM EXCLUSIVE MESSAGES USED BY THE EDITOR
+--------------------------------------------------------------------------------
+
+All PRO-800 SysEx messages share an 8-byte Behringer header:
+  HDR = F0H 00H 20H 32H 00H 01H 24H 00H
+
+
+2.1  FIRMWARE VERSION REQUEST &amp; RESPONSE
+     Request  (Host -&gt; PRO-800, 11 bytes):
+       &lt;HDR&gt; 08H 00H F7H
+
+     Response (PRO-800 -&gt; Host, 14 bytes):
+       &lt;HDR&gt; 09H 00H &lt;maj&gt; &lt;min&gt; &lt;patch&gt; F7H
+       Example (v1.4.6):  F0 00 20 32 00 01 24 00 09 00 01 04 06 F7
+
+
+2.2  PATCH DUMP REQUEST  (Host -&gt; PRO-800, 12 bytes)
+     &lt;HDR&gt; 77H &lt;addrLo&gt; &lt;addrHi&gt; F7H
+
+     Slot addressing (linear slot S = bank * 100 + patchNum, 0..399):
+       addrLo = S &amp; 0x7F           (7-bit LSB first)
+       addrHi = (S &gt;&gt; 7) &amp; 0x7F    (7-bit MSB second)
+
+     Examples:
+       A00 (  0) -&gt; 00H 00H     B01 (101) -&gt; 65H 00H
+       C00 (200) -&gt; 48H 01H     D99 (399) -&gt; 0FH 03H
+       System Settings (510) -&gt; 7EH 03H  (ignored by patch decoder)
+
+
+2.3  PATCH WRITE / DUMP  (Host &lt;-&gt; PRO-800, 210 bytes for format 0x6F)
+     &lt;HDR&gt; 78H &lt;addrLo&gt; &lt;addrHi&gt; &lt;198 bytes 7-bit packed payload&gt; F7H
+
+     7-Bit Packing (8-bit raw bytes &lt;-&gt; 7-bit MIDI bytes):
+       Every group of up to 7 raw 8-bit bytes [b0, b1, ..., b6] is preceded by
+       1 MSB byte whose bit k (0..6) carries bit 7 of byte bk:
+         msb = sum_{k=0..6} (((bk &gt;&gt; 7) &amp; 1) &lt;&lt; k)
+         out = [msb, b0 &amp; 0x7F, b1 &amp; 0x7F, ..., b6 &amp; 0x7F]
+       (Final partial group for 173 raw bytes has 5 raw bytes -&gt; 1 + 5 = 6 bytes.
+        Total packed payload: 24 * 8 + 6 = 198 bytes; total SysEx: 8+3+198+1 = 210B.)
+
+     Note: Unlike GliGli Prophet-600 packing, bit 0 of the MSB byte belongs to
+     the FIRST data byte (b0) and bit 6 belongs to the SEVENTH byte (b6).
+
+
+2.4  SYSEX REPLIES: WRITE ACK, ERROR, AND EMPTY/UNWRITTEN SLOTS
+     Write ACK OK (PRO-800 -&gt; Host after 78H write, 12 bytes):
+       &lt;HDR&gt; 01H 00H 00H F7H      (status byte data[10] == 0x00 -&gt; OK!)
+
+     Unknown Address / Error (12 bytes):
+       &lt;HDR&gt; 01H 00H 01H F7H      (status byte data[10] != 0x00 -&gt; error)
+
+     Unwritten / Empty Flash Slot Reply (FW 1.4.6, 2 bytes!):
+       F0H F7H
+       When reading an uninitialized slot (e.g. factory-blank Bank B/C/D slots),
+       FW 1.4.6 replies immediately with a bare 2-byte empty SysEx [F0 F7].
+       Recognizing [F0 F7] avoids 1.5-second timeouts during group fetches.
+
+
+2.5  BANK SELECT &amp; PROGRAM CHANGE  (Host -&gt; PRO-800)
+     Bank Select (CC 0):   BnH 00H &lt;bank&gt;    (0=A, 1=B, 2=C, 3=D)
+     Program Change:       CnH &lt;patchNum&gt;    (0..99, 00H..63H)
+     Wait ~45 ms after a 78H SysEx write before sending Bank Select + PC so
+     flash commit completes cleanly before the PRO-800 reloads the slot.
+
+
+--------------------------------------------------------------------------------
+3. THE PRO-800 11-BIT CONTINUOUS CC QUIRK (HARDWARE-VERIFIED ON FW 1.4.6)
+--------------------------------------------------------------------------------
+
+*** CRITICAL DISCOVERY: PRO-800 DOES NOT USE STANDARD 14-BIT MIDI CC PAIRS! ***
+
+Standard MIDI 14-bit CC combines MSB and LSB as:
+  (msb &lt;&lt; 7) | lsb   -&gt;   u16 = (msb &lt;&lt; 9) | (lsb &lt;&lt; 2)    [WRONG ON PRO-800!]
+
+On real PRO-800 FW 1.4.6 hardware, continuous parameters use non-standard CC
+offsets (+72 for CC 8-23, +76 for CC 24-37, +75 for CC 39-42) AND a non-standard
+overlapping bit layout:
+
+  1) Receiving Coarse CC (MSB, CC 8..42, value 0..127):
+     Sets the full 16-bit parameter via 7-bit scaling:
+       u16 ≈ floor(msb * 65535 / 127)     (≈ msb * 516; ~7.87 LED units/step)
+
+  2) Receiving Fine CC (LSB, CC 80..117, value 0..127):
+     Executes:
+       u16 = (u16 &amp; 0xF000) | (lsb &lt;&lt; 5)
+
+     It preserves ONLY the TOP 4 BITS of u16 (bits 15..12, mask 0xF000 — 16
+     coarse buckets of ~62.4 LED units each!) and overwrites bits 11..5 with
+     the 7-bit LSB shifted left by 5!
+
+     Bit diagram of internal 16-bit parameter (u16):
+       Bit:   15 14 13 12 | 11 10  9 |  8  7  6  5 |  4  3  2  1  0
+       MSB:  [  top 4b   |   low 3b ]  (7-bit coarse fills 0..65535)
+       LSB:  (kept 0xF000)[       7-bit LSB &lt;&lt; 5     ]  (zeroed)
+                          ^-- 3 BITS OF OVERLAP (8 coarse steps) --^
+
+     Consequences observed empirically on FW 1.4.6:
+       - Fine CC alone sweeps 127 * 32 / 65535 * 999 = 61.95 (~62 LED units,
+         1/16 of the 0..999 range), stepping +0.488 LED units per LSB click
+         (~1 LED tick every 2 LSB clicks).
+       - Fine CC wraps every 8 Coarse CC steps (bits 11..9 overlap).
+       - Sending standard 14-bit LSBs (val &amp; 0x7F) corrupts bits 11..9, yanking
+         the parameter 25..62 LED units away from the intended value!
+
+     Empirical Hardware Verification Table (FW 1.4.6 LED readings):
+       Test                  Patch u16   Sent LSB  (u16 &amp; 0xF000)|(lsb&lt;&lt;5)  Pred   LED
+       --------------------  ----------  --------  -----------------------  -----  ---
+       Freq A  (UI 603) -1   0x9A82      31 (1FH)  0x93E0 (37856)           577.1  577
+       Freq A  (UI 603)      0x9A82      32 (20H)  0x9400 (37888)           577.6  578
+       Cutoff  (UI 796) -1   0xCC00     127 (7FH)  0xCFE0 (53216)           811.2  811
+       Cutoff  (UI 796)      0xCC00       0 (00H)  0xC000 (49152)           749.3  749
+       Cutoff  (UI 796) +1   0xCC00       1 (01H)  0xC020 (49184)           749.7  750
+
+  3) Achieving True 11-Bit (2,048-Step) Live Control:
+     Because top-4-bits + 7-bit-LSB gives 11 bits (2,048 steps = 2x finer than
+     the 000..999 LED, max error &lt;= 0.25 LED units / ~1.2 cents on Osc Freq!):
+
+       - If target is exact maximum (0xFFFF / 999):
+           Send ONLY Coarse MSB = 127  (a trailing LSB=127 would drop to 0xFFE0).
+       - Otherwise:
+           u11  = min(2047, (u16 + 16) &gt;&gt;&gt; 5)        // round to nearest 32
+           top4 = ((u11 &gt;&gt;&gt; 7) &amp; 0x0F) &lt;&lt; 12         // 0x0000 .. 0xF000
+           lsb  = u11 &amp; 0x7F                         // bits 11..5 (0..127)
+           msb  = nearest 0..127 such that (floor(msb*65535/127) &amp; 0xF000) == top4
+
+       Verified examples with this encoder:
+         Freq A = 603 (0x9A82) -&gt; CC8=77,  CC80=84 -&gt; hw 0x9A80 (LED 602.92 = 603)
+         Cutoff = 796 (0xCC00) -&gt; CC15=101, CC87=96 -&gt; hw 0xCC00 (LED 796.09 = 796)
+
+       Transmission best practices used by this editor:
+         * Within the same top4 bucket (0x0000..0xF000), omit MSB and send ONLY
+           LSB immediately — zero delay, and prevents the LED from flashing the
+           coarse 7-bit value (e.g. 605 or 802) between the two CCs.
+         * When crossing a top4 bucket (or on forced badge A/B revert), send MSB
+           first, wait for the synth's MSB interpolation ramp to finish (see #4
+           below), then send LSB to snap to the exact 11-bit value.
+
+  4) Coarse MSB Interpolation &amp; Why LSB Must Wait (FW 1.4.6):
+     When a Coarse MSB CC jumps to a new value (e.g. CC8: 0 -&gt; 77), the PRO-800
+     firmware smoothly interpolates/slews the parameter toward the coarse 7-bit
+     target (605) to avoid zipper noise, at ~1.8 ms per MSB step (~230 ms for a
+     full 0 -&gt; 127 sweep).
+
+     Crucial firmware quirk: any Fine LSB CC that arrives WHILE that coarse ramp
+     is still running gets overwritten by the next interpolation tick — leaving
+     the parameter stuck at the coarse 7-bit value (605) instead of the fine
+     target (603)!
+
+     Direct empirical measurement at a fixed 60 ms MSB-&gt;LSB gap:
+       860 -&gt; 603 (MSB 109 -&gt; 77, |deltaMsb| = 32): ~58 ms ramp &lt; 60 ms -&gt; 603 OK
+       880 -&gt; 603 (MSB 112 -&gt; 77, |deltaMsb| = 35): ~63 ms ramp &gt; 60 ms -&gt; 605 (clobbered!)
+
+     Solution: wait just past the end of the MSB interpolation ramp before
+     sending LSB, scaling the delay proportionally to the coarse jump size:
+       lsbDelayMs = round(25 + 2.4 * |deltaMsb|)
+         - Small bucket crossing (|deltaMsb| ~  4): ~35 ms
+         - Mid jump 880 -&gt; 603   (|deltaMsb| = 35): ~109 ms
+         - Large jump 0 -&gt; 603   (|deltaMsb| = 77): ~210 ms (LED flashes 605 -&gt; 603)
+         - Full sweep 0 -&gt; 999   (|deltaMsb| = 127): ~330 ms
+     (Cancel any pending LSB timer whenever a newer edit arrives for that param.)
+
+  5) Outgoing CCs From Front-Panel Knobs (PRO-800 -&gt; Host):
+     Front-panel knobs transmit 7-bit Coarse MSB CCs ONLY (no LSB CCs).
+     Editors implementing "Follow Knobs" must scale incoming MSB CCs across the
+     full internal range:  v14 = round(ccVal * 16383 / 127)
+     (Retaining stale LSB bits offsets readings by up to +7 LED units.)
+
+
+--------------------------------------------------------------------------------
+4. RAW 173-BYTE PATCH MEMORY MAP (FORMAT 0x6F, FW 1.3.6 – 1.4.6)
+--------------------------------------------------------------------------------
+
+Byte Offsets  Size  Format / Contents
+------------  ----  ------------------------------------------------------------
+  0 ..   3     4B   Storage magic: A5H 16H 61H 00H  (uint32 LE = 0x006116A5)
+  4            1B   Patch format version:
+                      0x6F = FW 1.3.6 – 1.4.6 (fixed 173B raw / 210B SysEx)
+                      0x6D / 0x6E = legacy FW &lt;= 1.2.7 (variable-length tail)
+  5 ..  54    50B   25 continuous parameters (uint16 LE, 0..65535)
+ 55 ..  75    21B   21 stepped 1-byte parameters (switches, modes, LFO byte 66)
+ 76 ..  83     8B   4 continuous parameters (Mod Delay, Vib Freq/Amt, Detune)
+ 84            1B   Mod Wheel Target (0=LFO, 1=Vibrato)
+ 85            1B   Reserved byte (preserved verbatim on round-trip)
+ 86 ..  93     8B   Unison Chord note offsets (preserved verbatim)
+ 94 .. 141    48B   Per-note microtuning table C..B (preserved verbatim)
+142 .. 147     6B   3 continuous parameters (Noise, VCA AT, VCF AT; uint16 LE)
+148 .. 149     2B   2 stepped 1-byte parameters (Amp Env Speed, Arp Mode)
+150 .. 165    16B   Patch name: 16-byte ASCII (0x20..0x7E), null-padded (0x00)
+166 .. 167     2B   LFO Aftertouch (uint16 LE)
+168 .. 170     3B   Voice Spread, Filter Key Track Ref Note, Glide Mode (FW 1.3.6+)
+171 .. 172     2B   Pitch Bend Range (uint16 LE: semitones &lt;&lt; 11; 0x0800 = 1 st)
+
+Legacy Format Tail (0x6D / 0x6E):
+  Starting at offset 150, patch name is null-terminated variable length,
+  optionally followed by 2 bytes of LFO Aftertouch (0x6D). Offsets 168..172
+  (FW 1.3.6+ additions) are absent and default on import.
+
+Byte 66 — LFO Destination &amp; Target Bitmask:
+  Bit 0 (0x01) : LFO -&gt; Freq      (CC 74)   |  Bits 5..3 (0x38) LFO Target (CC 59):
+  Bit 1 (0x02) : LFO -&gt; Filter    (CC 75)   |    0x00 = Osc A+B
+  Bit 2 (0x04) : LFO -&gt; PW        (CC 76)   |    0x08 = Osc A only
+  Bits 6..7    : Unused (0)                 |    0x10 = Osc B only
+                                            |    0x20 = VCA
+
+
+--------------------------------------------------------------------------------
+5. COMPLETE 64-PARAMETER TABLE (SYSEX OFFSETS &amp; MIDI CC MAP)
+--------------------------------------------------------------------------------
+
+Continuous parameters (u16): 2 bytes LE in SysEx (0..65535 -&gt; LED 000..999);
+live MIDI uses 11-bit Coarse MSB + Fine LSB pair (see Section 3).
+Toggles: 1 byte in SysEx (0=Off, 1=On); MIDI CC sends 00H (Off) / 40H (On).
+
+Raw  Size  CC   Fine
+Off  Type  MSB  LSB   Parameter Name            Values / CC Hex Table &amp; Notes
+---  ----  ---  ----  ------------------------  --------------------------------
+
+VCO A
+  5  u16     8   80   Osc A Frequency           000..999 (see CC 80 quirk §6)
+  7  u16     9   81   Osc A Level               000..999
+  9  u16    10   82   Osc A Pulse Width         0..100% (50% = square)
+ 55  1B     48   --   Osc A Saw                 0=Off (00H), 1=On (40H)
+ 56  1B     49   --   Osc A Triangle            0=Off (00H), 1=On (40H)
+ 57  1B     50   --   Osc A Pulse/Square        0=Off (00H), 1=On (40H)
+
+VCO B
+ 11  u16    11   83   Osc B Frequency           000..999
+ 17  u16    14   86   Osc B Fine Tune           Bipolar (-500..+500; center=unison)
+ 13  u16    12   84   Osc B Level               000..999
+ 15  u16    13   85   Osc B Pulse Width         0..100%
+ 58  1B     51   --   Osc B Saw                 0=Off (00H), 1=On (40H)
+ 59  1B     52   --   Osc B Triangle            0=Off (00H), 1=On (40H)
+ 60  1B     53   --   Osc B Pulse/Square        0=Off (00H), 1=On (40H)
+ 61  1B     54   --   Osc A Sync to B           0=Off (00H), 1=On (40H)
+
+NOISE, GLIDE &amp; UNISON
+142  u16    37  113   Noise Level               000..999
+ 49  u16    30  106   Glide Time                000..999
+ 82  u16    36  112   Unison / Spread Detune    000..999
+ 71  1B     65   --   Unison Mode               0=Off (00H), 1=On (40H)
+
+POLY-MOD
+ 41  u16    26  102   Poly-Mod Filter Env Amt   000..999
+ 43  u16    27  103   Poly-Mod Osc B Amount     000..999
+ 62  1B     55   --   Poly-Mod -&gt; Freq A        0=Off (00H), 1=On (40H)
+ 63  1B     56   --   Poly-Mod -&gt; Filter        0=Off (00H), 1=On (40H)
+
+LFO (MAIN LFO 1)
+ 45  u16    28  104   LFO Frequency             000..999
+ 47  u16    29  105   LFO Initial Amount        000..999
+ 64  1B     57   --   LFO Shape                 0:Pulse(00H) 1:Tri(16H) 2:Rand(2CH)
+                                                3:Sine(42H) 4:Noise(58H) 5:Saw(6EH)
+ 65  1B     58   --   Main LFO Speed Range      0=Slow (00H), 1=Fast/Audio (40H)
+ 66  bits   59   --   LFO Osc/VCA Target        0:A+B(00H) 1:A(21H) 2:B(42H) 3:VCA(63H)
+ 66  bit0   74   --   LFO -&gt; Freq               0=Off (00H), 1=On (40H)  [mask 0x01]
+ 66  bit1   75   --   LFO -&gt; Filter             0=Off (00H), 1=On (40H)  [mask 0x02]
+ 66  bit2   76   --   LFO -&gt; Pulse Width        0=Off (00H), 1=On (40H)  [mask 0x04]
+
+FILTER &amp; FILTER ENVELOPE
+ 19  u16    15   87   VCF Cutoff Frequency      000..999
+ 21  u16    16   88   VCF Resonance             000..999
+ 23  u16    17   89   VCF Envelope Amount       000..999
+ 67  1B     60   --   VCF Keyboard Tracking     0:Off(00H) 1:Half(2BH) 2:Full(56H)
+ 31  u16    21   93   Filter Env Attack         000..999
+ 29  u16    20   92   Filter Env Decay          000..999
+ 27  u16    19   91   Filter Env Sustain        000..999
+ 25  u16    18   90   Filter Env Release        000..999
+
+AMPLIFIER &amp; VELOCITY
+ 39  u16    25  101   Amp Env Attack            000..999  (note LSB offset +76!)
+ 37  u16    24  100   Amp Env Decay             000..999  (note LSB offset +76!)
+ 35  u16    23   95   Amp Env Sustain           000..999  (LSB offset +72)
+ 33  u16    22   94   Amp Env Release           000..999  (LSB offset +72)
+ 51  u16    31  107   VCA Velocity Sensitivity  000..999
+ 53  u16    32  108   VCF Velocity Sensitivity  000..999
+
+ENVELOPE MODES &amp; VOICE SETUP (DEEP DIVE)
+ 68  1B     61   --   Filter Env Curve          0=Lin (00H), 1=Exp (40H)
+ 69  1B     62   --   Filter Env Speed          0=Fast (00H), 1=Slow (40H)
+ 70  1B     63   --   Amp Env Curve             0=Lin (00H), 1=Exp (40H)
+148  1B     72   --   Amp Env Speed             0=Fast (00H), 1=Slow (40H)
+168  1B     77   --   Voice Spread (FW 1.3.6+)  0=Off (00H), 1=On (40H)
+170  1B     79   --   Glide Mode (FW 1.3.6+)    0=Time (00H), 1=Speed (40H)
+169  1B     78   --   Key Track Ref (FW 1.3.6+) 0:C1(00H) 1:C2(20H) 2:C3(40H) 3:C4(60H)
+ 74  1B     68   --   Osc A Freq Pot Mode       0:Free(00H) 1:Semi(20H) 2:Oct(40H) 3:Fix(60H)
+ 75  1B     69   --   Osc B Freq Pot Mode       0:Free(00H) 1:Semi(20H) 2:Oct(40H) 3:Fix(60H)
+
+VIBRATO (LFO 2)
+ 78  u16    34  110   Vibrato LFO Frequency     000..999
+ 80  u16    35  111   Vibrato LFO Amount        000..999
+ 76  u16    33  109   Vibrato Mod Delay         000..999  (applies to LFO 2 only)
+
+EXPRESSION, AFTERTOUCH &amp; ARPEGGIATOR
+ 72  1B     66   --   Pitch Bend Target         0:Off(00H) 1:VCO(20H) 2:VCF(40H) 3:VCA(60H)
+171  u16    42  117*  Pitch Bend Range (1.3.6+) 0..31 st (SysEx: st&lt;&lt;11; CC42: st&lt;&lt;2)
+                                                *Do NOT send CC 117=0 (wipes bit 11!)
+ 84  1B     70   --   Mod Wheel Target          0=LFO (00H), 1=Vib (40H)
+ 73  1B     67   --   Mod Wheel Depth           0:25%(00H) 1:50%(20H) 2:75%(40H) 3:100%(60H)
+149  1B     73   --   Arpeggiator Mode          0:Off(00H) 1:Up(13H) 2:Down(25H)
+                                                3:U/D(37H) 4:U+D(4AH) 5:Asgn(5CH) 6:Rand(6EH)
+144  u16    39  114   VCA Aftertouch            000..999  (LSB offset +75)
+146  u16    40  115   VCF Aftertouch            000..999  (LSB offset +75)
+166  u16    41  116   LFO Aftertouch            000..999  (LSB offset +75)
+
+
+--------------------------------------------------------------------------------
+6. HARDWARE QUIRKS, FW 1.4.6 BUGS &amp; EDITOR CONVENTIONS
+--------------------------------------------------------------------------------
+
+1. CC 80 (0x50) Collision — Sync Clock Subdivision vs. Osc A Freq LSB:
+   Editing [Sync Clock] Subdivision on the front panel transmits CC 80 (0x50)
+   out MIDI OUT, colliding with Osc A Freq Fine/LSB. Receiving CC 80 always
+   modifies Osc A Freq (not Subdivision). When Follow Knobs is enabled, this
+   editor ignores standalone CC 80 unless preceded by CC 8 within 350 ms.
+
+2. Empty / Unwritten Slots &amp; the "/empty" Sentinel Convention:
+   Factory-blank slots reply with bare [F0 F7] on Read Request (77H). Once a
+   slot has been written to flash, there is no documented SysEx command to
+   re-erase it back to unwritten state. By convention in this editor, storing
+   or exporting a cleared sidebar slot writes the patch name "/empty" into
+   offsets 150..165; fetching or importing "/empty" displays it as empty.
+
+3. LFO Speed Range Polarity (CC 58, Offset 65):
+   0 (CC 00H) = Slow (normal LFO); 1 (CC 40H) = Fast (audio-rate LFO).
+   (Some third-party charts list these backwards.)
+
+4. Arpeggiator Speed:
+   There is no per-patch Arp Speed parameter or MIDI CC. Arp tempo is global
+   under [Sync Clock] BPM (50–400 BPM) or slaved to incoming MIDI Clock,
+   divided by global Sync Clock Subdivision (1/4 .. 1/32t).
+
+5. Analog Pot Drift &amp; Local Control:
+   Like many hardware synths with direct analog pots, slight pot jitter can
+   cause spontaneous front-panel parameter jumps. Setting MIDI Local = Off in
+   PRO-800 Settings prevents accidental pot edits while using the web editor
+   (knobs still transmit MIDI CCs if MIDI CC Tx is enabled).
+
+6. Front-Panel Patch Copy &amp; Names (FW 1.4.6 bug):
+   Saving a patch to a different slot via [REC][nn][nn] on the front panel drops
+   its ASCII patch name; only [PRESET][5] (copy) -&gt; [PRESET][6][6] (paste)
+   preserves names on hardware. SysEx writes from this editor always write the
+   full 16-byte ASCII name cleanly.
+
+7. Unimplemented / Asymmetric CCs (FW 1.4.6):
+   - Arp Mode (CC 73) is received by the PRO-800 but not transmitted out.
+   - CC 76 displays on the LED when received (and is LFO -&gt; PW in SysEx byte 66
+     bit 2).
+   - Pitch Bend Range (CC 42): send CC 42 = (semitones &lt;&lt; 2) WITHOUT a trailing
+     CC 117 = 0, because CC 117 clears bits 11..5 and breaks odd semitones.
+
+8. Common Third-Party CC Table Pitfall:
+   Several public CSV charts (including pencilresearch/midi) mistakenly list the
+   Fine/LSB CC numbers (80..116) as the primary CCs instead of Coarse MSB (8..42).
+   Always use CC 8..42 for Coarse MSB and CC 80..117 for 11-bit Fine LSB.
+================================================================================
+</pre>
+</body>
+
+</html>

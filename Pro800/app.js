@@ -19,11 +19,15 @@ import {
   clonePatch,
   encodePatchSysEx,
   decodePatchSysEx,
+  decodeAckSysEx,
   decodeEmptySlotSysEx,
   encodeRequestPatch,
   encodeVersionRequest,
   decodeVersionResponse,
   encodeBankAndProgramChange,
+  encodeContinuousCCPair,
+  decodeContinuousCCMsb,
+  applyContinuousCCLsb,
   encodeParamCCs,
   decodeSteppedCCValue,
   toHex,
@@ -88,6 +92,7 @@ const state = {
   cleanPatch: createInitPatch('saw'),
   origin: { kind: 'ram', slot: 0, label: 'RAM A00 · Init 1-Osc Saw' },
   scratchDirty: false,
+  comparingOriginal: false,
 
   // Working RAM group bank state
   workingBank: null,
@@ -102,12 +107,18 @@ const state = {
 };
 
 const controlUpdaters = new Map();
+const stashedParamEdits = new Map(); // key -> user's edited value (for grey-green reclaim)
 let kbdController = null;
 let promptUnsaved = null;
 
-// Gentle CC pacing for live slider drags
+// Gentle CC pacing for live slider drags + Pro-800 11-bit (0xF000 | lsb<<5) tracking
 const ccThrottle = new Map();
+const hwCcState = new Map(); // key -> { top4, msb, lsb, exactMax, lsbTimer }
 const CC_MIN_INTERVAL_MS = 20;
+// Pro-800 FW 1.4.6 anti-zipper slews coarse MSB jumps at ~1.8 ms per MSB step,
+// overwriting any Fine LSB that arrives before the slew finishes.
+const LSB_SLEW_BASE_MS = 25;
+const LSB_SLEW_PER_MSB_MS = 2.4;
 
 // Incoming Follow-Knobs state (rAF batched, never echoes back to MIDI Out)
 const incomingMsbTime = new Map(); // ccMsb -> timestamp (guards CC 80 Subdivision quirk)
@@ -139,7 +150,10 @@ const el = {
   storeOriginLabel: document.getElementById('store-origin-label'),
   btnStoreTo: document.getElementById('btn-store-to'),
 
+  btnCompareScratch: document.getElementById('btn-compare-scratch'),
   btnRevertScratch: document.getElementById('btn-revert-scratch'),
+  synthGrid: document.querySelector('.synth-grid'),
+  deepDrawer: document.getElementById('deep-drawer'),
   btnTestNote: document.getElementById('btn-test-note'),
   chkKbdPlay: document.getElementById('chk-kbd-play'),
   kbdToggleLabel: document.querySelector('label[for="chk-kbd-play"]'),
@@ -395,6 +409,58 @@ function formatParamValue(p, val) {
   return String(val);
 }
 
+function updateParamBadge(p, badgeEl, displayedVal) {
+  if (!badgeEl) return;
+  const cleanVal = state.cleanPatch?.params?.[p.key];
+  if (state.comparingOriginal) {
+    const edited = state.patch?.params?.[p.key] !== cleanVal;
+    badgeEl.classList.remove('modified');
+    badgeEl.classList.toggle('reverted', edited);
+    badgeEl.title = edited ? 'Viewing original value (Compare mode)' : '';
+    return;
+  }
+  const isDiff = displayedVal !== cleanVal;
+  const hasStash = !isDiff && stashedParamEdits.has(p.key);
+  badgeEl.classList.toggle('modified', isDiff);
+  badgeEl.classList.toggle('reverted', hasStash);
+  if (isDiff) {
+    badgeEl.title = `Modified (orig ${formatParamValue(p, cleanVal)}) — click badge to revert`;
+  } else if (hasStash) {
+    badgeEl.title = `At original — click badge to reclaim edit (${formatParamValue(p, stashedParamEdits.get(p.key))})`;
+  } else {
+    badgeEl.title = '';
+  }
+}
+
+function toggleParamAB(key) {
+  if (state.comparingOriginal) return;
+  const p = PARAM_BY_KEY.get(key);
+  if (!p) return;
+  const cleanVal = state.cleanPatch.params[key];
+  const curVal = state.patch.params[key];
+
+  if (curVal !== cleanVal) {
+    stashedParamEdits.set(key, curVal);
+    onParamUserEdit(key, cleanVal, { keepStash: true, forceFull: true });
+    setActionStatus(`${p.shortName}: original (${formatParamValue(p, cleanVal)}) — click badge to reclaim`);
+  } else if (stashedParamEdits.has(key)) {
+    const reclaimed = stashedParamEdits.get(key);
+    stashedParamEdits.delete(key);
+    onParamUserEdit(key, reclaimed, { keepStash: false, forceFull: true });
+    setActionStatus(`${p.shortName}: reclaimed edit (${formatParamValue(p, reclaimed)})`);
+  }
+}
+
+function wireParamBadge(badgeEl, key) {
+  if (!badgeEl) return;
+  badgeEl.addEventListener('click', (e) => {
+    if (!badgeEl.classList.contains('modified') && !badgeEl.classList.contains('reverted')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    toggleParamAB(key);
+  });
+}
+
 function buildParameterControls() {
   const defaultPatch = createInitPatch('saw');
 
@@ -423,6 +489,8 @@ function buildParameterControls() {
       nameEl.className = 'param-name';
       nameEl.htmlFor = `param-${p.key}`;
       nameEl.innerHTML = `<span class="param-num">${ccTag}</span><span>${p.shortName}</span>`;
+      const badgeEl = nameEl.querySelector('.param-num');
+      wireParamBadge(badgeEl, p.key);
 
       const valSpan = document.createElement('span');
       valSpan.className = 'param-value';
@@ -443,6 +511,7 @@ function buildParameterControls() {
         valSpan.textContent = formatParamValue(p, val);
         const pct = ((val - p.min) / (p.max - p.min || 1)) * 100;
         input.style.setProperty('--pct', `${pct}%`);
+        updateParamBadge(p, badgeEl, val);
       };
 
       input.addEventListener('input', () => {
@@ -456,17 +525,23 @@ function buildParameterControls() {
       container.appendChild(row);
       controlUpdaters.set(p.key, updateVisual);
     } else if (p.type === 'toggle') {
+      const compact = container.classList.contains('switch-row');
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.id = `param-${p.key}`;
       btn.className = 'toggle-btn';
       btn.title = `${p.name}${ccTag ? ' (' + ccTag + ')' : ''}${p.hint ? ' — ' + p.hint : ''}`;
-      btn.innerHTML = `<span class="toggle-left"><span>${p.shortName}</span></span><span class="toggle-led"></span>`;
+      btn.innerHTML = compact
+        ? `<span class="toggle-left"><span class="param-num param-num-mini">${p.cc ?? ''}</span><span>${p.shortName}</span></span><span class="toggle-led"></span>`
+        : `<span class="toggle-left"><span class="param-num">${ccTag}</span><span>${p.shortName}</span></span><span class="toggle-led"></span>`;
+      const badgeEl = btn.querySelector('.param-num');
+      wireParamBadge(badgeEl, p.key);
 
       const updateVisual = (val) => {
         const on = Boolean(val);
         btn.classList.toggle('active', on);
         btn.setAttribute('aria-pressed', String(on));
+        updateParamBadge(p, badgeEl, val);
       };
 
       btn.addEventListener('click', () => {
@@ -484,6 +559,8 @@ function buildParameterControls() {
       const nameEl = document.createElement('span');
       nameEl.className = 'param-name';
       nameEl.innerHTML = `<span class="param-num">${ccTag}</span><span>${p.shortName}</span>`;
+      const badgeEl = nameEl.querySelector('.param-num');
+      wireParamBadge(badgeEl, p.key);
 
       const group = document.createElement('div');
       group.className = 'segmented-control';
@@ -506,6 +583,7 @@ function buildParameterControls() {
         buttons.forEach((b, idx) => {
           b.setAttribute('aria-pressed', idx === val ? 'true' : 'false');
         });
+        updateParamBadge(p, badgeEl, val);
       };
 
       row.append(nameEl, group);
@@ -520,6 +598,8 @@ function buildParameterControls() {
       nameEl.className = 'param-name';
       nameEl.htmlFor = `param-${p.key}`;
       nameEl.innerHTML = `<span class="param-num">${ccTag}</span><span>${p.shortName}</span>`;
+      const badgeEl = nameEl.querySelector('.param-num');
+      wireParamBadge(badgeEl, p.key);
 
       const sel = document.createElement('select');
       sel.id = `param-${p.key}`;
@@ -533,6 +613,7 @@ function buildParameterControls() {
 
       const updateVisual = (val) => {
         sel.value = String(val);
+        updateParamBadge(p, badgeEl, val);
       };
 
       sel.addEventListener('change', () => {
@@ -547,15 +628,42 @@ function buildParameterControls() {
 }
 
 // ==================== UI REFRESH ====================
+function displayedPatch() {
+  return state.comparingOriginal ? state.cleanPatch : state.patch;
+}
+
 function refreshEnvelopePreviews() {
-  const p = state.patch.params;
+  const p = displayedPatch().params;
   renderEnvelopeSvg(el.envSvgVcf, p.vcfAttack, p.vcfDecay, p.vcfSustain, p.vcfRelease, MAX_14BIT, '#48b8f0');
   renderEnvelopeSvg(el.envSvgVca, p.vcaAttack, p.vcaDecay, p.vcaSustain, p.vcaRelease, MAX_14BIT, '#2fd67b');
 }
 
 function refreshSysExPreview() {
-  const sysex = encodePatchSysEx(state.patch, SCRATCH_SLOT);
+  const sysex = encodePatchSysEx(displayedPatch(), SCRATCH_SLOT);
   el.sysexHexPreview.textContent = toHex(sysex);
+}
+
+function refreshCompareUi() {
+  const active = state.comparingOriginal;
+  el.btnCompareScratch.disabled = !state.scratchDirty && !active;
+  el.btnCompareScratch.classList.toggle('active', active);
+  el.btnCompareScratch.setAttribute('aria-pressed', String(active));
+  el.btnCompareScratch.textContent = active ? 'Comparing Orig' : 'Compare';
+  el.synthGrid?.classList.toggle('editor-comparing', active);
+  el.deepDrawer?.classList.toggle('editor-comparing', active);
+}
+
+function toggleCompareOriginal() {
+  if (!state.comparingOriginal && !state.scratchDirty) return;
+  state.comparingOriginal = !state.comparingOriginal;
+  refreshAllControls();
+  if (state.comparingOriginal) {
+    if (state.midiOut) sendPatchToD99(state.cleanPatch, { silentOffline: true, label: '(Compare Original)' });
+    setActionStatus(`Comparing original (${state.origin.label}) — click Comparing Orig to return to edits`);
+  } else {
+    if (state.midiOut) sendScratchToD99({ silentOffline: true });
+    setActionStatus('Returned to your live edits', 'ok');
+  }
 }
 
 function refreshToolbarAndOrigin() {
@@ -579,16 +687,18 @@ function refreshToolbarAndOrigin() {
   el.originLabel.textContent = state.origin?.label || 'Scratch';
   el.originDirty.classList.toggle('hidden', !state.scratchDirty);
   el.btnRevertScratch.disabled = !state.scratchDirty;
+  refreshCompareUi();
 
   if (document.activeElement !== el.patchNameInput) {
-    el.patchNameInput.value = state.patch.name || '';
+    el.patchNameInput.value = displayedPatch().name || '';
   }
 }
 
 function refreshAllControls() {
+  const activePatch = displayedPatch();
   for (const p of PARAMETERS) {
     const updater = controlUpdaters.get(p.key);
-    if (updater) updater(state.patch.params[p.key]);
+    if (updater) updater(activePatch.params[p.key]);
   }
   refreshEnvelopePreviews();
   refreshToolbarAndOrigin();
@@ -604,6 +714,8 @@ function refreshDirtyState() {
 
 // ==================== SCRATCH BUFFER LIFECYCLE ====================
 function loadIntoScratch(patch, origin, { sendToSynth = true, statusMsg = '' } = {}) {
+  state.comparingOriginal = false;
+  stashedParamEdits.clear();
   state.patch = clonePatch(patch);
   state.cleanPatch = clonePatch(state.patch);
   state.origin = { ...origin };
@@ -612,6 +724,7 @@ function loadIntoScratch(patch, origin, { sendToSynth = true, statusMsg = '' } =
   refreshAllControls();
   renderBankSidebar();
   persistScratch();
+  syncHwCcStateFromPatch(state.patch);
 
   if (sendToSynth && state.midiOut) {
     sendScratchToD99({ silentOffline: true });
@@ -643,7 +756,9 @@ async function confirmDiscardOrStore(nextActionLabel) {
 }
 
 // ==================== USER PARAMETER EDITS ====================
-function onParamUserEdit(key, value) {
+function onParamUserEdit(key, value, { keepStash = false, forceFull = false } = {}) {
+  if (state.comparingOriginal) return;
+  if (!keepStash) stashedParamEdits.delete(key);
   const clamped = clampParam(key, value);
   state.patch.params[key] = clamped;
 
@@ -664,7 +779,7 @@ function onParamUserEdit(key, value) {
   schedulePersistScratch();
 
   if (state.midiOut) {
-    sendParamLiveThrottled(key, clamped);
+    sendParamLiveThrottled(key, clamped, { forceFull });
   }
 }
 
@@ -699,41 +814,120 @@ function sendRawMidi(bytes, logLabel) {
   }
 }
 
-function sendParamLiveNow(key, value) {
+function clearPendingLsbTimers() {
+  for (const st of hwCcState.values()) {
+    if (st.lsbTimer) {
+      clearTimeout(st.lsbTimer);
+      st.lsbTimer = null;
+    }
+  }
+}
+
+function syncHwCcStateFromPatch(patch) {
+  clearPendingLsbTimers();
+  hwCcState.clear();
+  if (!patch?.params) return;
+  for (const p of PARAMETERS) {
+    if (p.kind === 'u16') {
+      const pair = encodeContinuousCCPair(patch.params[p.key] ?? p.def);
+      hwCcState.set(p.key, { top4: pair.top4, msb: pair.msb, lsb: pair.lsb, exactMax: pair.exactMax, lsbTimer: null });
+    }
+  }
+}
+
+function sendParamLiveNow(key, value, { forceFull = false } = {}) {
   const p = PARAM_BY_KEY.get(key);
   if (!p || !state.midiOut) return;
+
+  if (p.kind === 'u16') {
+    const ch = Math.max(1, Math.min(16, Math.round(Number(state.channel) || 1))) - 1;
+    const pair = encodeContinuousCCPair(value);
+    const prev = hwCcState.get(key);
+    if (prev?.lsbTimer) {
+      clearTimeout(prev.lsbTimer);
+      prev.lsbTimer = null;
+    }
+
+    if (
+      !forceFull &&
+      prev &&
+      prev.top4 === pair.top4 &&
+      prev.lsb === pair.lsb &&
+      prev.exactMax === pair.exactMax
+    ) {
+      return;
+    }
+
+    const labelVal = formatParamValue(p, value);
+    const needMsb =
+      forceFull ||
+      !prev ||
+      prev.top4 !== pair.top4 ||
+      pair.exactMax ||
+      prev.exactMax;
+
+    const nextState = { top4: pair.top4, msb: pair.msb, lsb: pair.lsb, exactMax: pair.exactMax, lsbTimer: null };
+    hwCcState.set(key, nextState);
+
+    if (pair.exactMax) {
+      const msbMsg = new Uint8Array([0xB0 | ch, p.ccMsb, pair.msb]);
+      sendRawMidi(msbMsg, `${p.shortName} = ${labelVal} (CC${p.ccMsb}=${pair.msb})`);
+      return;
+    }
+
+    const lsbMsg = new Uint8Array([0xB0 | ch, p.ccLsb, pair.lsb]);
+    if (!needMsb) {
+      sendRawMidi(lsbMsg, `${p.shortName} = ${labelVal} (CC${p.ccLsb}=${pair.lsb})`);
+      return;
+    }
+
+    const msbDelta = prev ? Math.abs(pair.msb - prev.msb) : 127;
+    const lsbDelayMs = Math.round(LSB_SLEW_BASE_MS + msbDelta * LSB_SLEW_PER_MSB_MS);
+    const msbMsg = new Uint8Array([0xB0 | ch, p.ccMsb, pair.msb]);
+    sendRawMidi(msbMsg, `${p.shortName} = ${labelVal} (CC${p.ccMsb}=${pair.msb})`);
+    nextState.lsbTimer = setTimeout(() => {
+      nextState.lsbTimer = null;
+      sendRawMidi(lsbMsg, `${p.shortName} = ${labelVal} (CC${p.ccLsb}=${pair.lsb})`);
+    }, lsbDelayMs);
+    return;
+  }
+
   const msgs = encodeParamCCs(state.channel, key, value);
   for (const msg of msgs) {
     sendRawMidi(msg, `${p.shortName} = ${formatParamValue(p, value)} (CC${msg[1]}=${msg[2]})`);
   }
 }
 
-function sendParamLiveThrottled(key, value) {
+function sendParamLiveThrottled(key, value, { forceFull = false } = {}) {
   const now = performance.now();
   let entry = ccThrottle.get(key);
   if (!entry) {
-    entry = { lastSent: 0, timer: null, pending: null };
+    entry = { lastSent: 0, timer: null, pending: null, pendingForce: false };
     ccThrottle.set(key, entry);
   }
   const elapsed = now - entry.lastSent;
-  if (elapsed >= CC_MIN_INTERVAL_MS) {
+  if (forceFull || elapsed >= CC_MIN_INTERVAL_MS) {
     if (entry.timer) {
       clearTimeout(entry.timer);
       entry.timer = null;
     }
     entry.lastSent = now;
     entry.pending = null;
-    sendParamLiveNow(key, value);
+    entry.pendingForce = false;
+    sendParamLiveNow(key, value, { forceFull });
   } else {
     entry.pending = value;
+    entry.pendingForce = entry.pendingForce || forceFull;
     if (!entry.timer) {
       entry.timer = setTimeout(() => {
         entry.timer = null;
         if (entry.pending !== null) {
           const v = entry.pending;
+          const ff = entry.pendingForce;
           entry.pending = null;
+          entry.pendingForce = false;
           entry.lastSent = performance.now();
-          sendParamLiveNow(key, v);
+          sendParamLiveNow(key, v, { forceFull: ff });
         }
       }, CC_MIN_INTERVAL_MS - elapsed);
     }
@@ -763,6 +957,7 @@ function sendPatchToD99(patch, { silentOffline = false, label = '' } = {}) {
   const ok = sendRawMidi(sysex, `Scratch Dump -> D99${nameTag} ${label}`.trim());
   if (!ok) return false;
 
+  syncHwCcStateFromPatch(patch);
   if (state.pendingScratchPcTimer) clearTimeout(state.pendingScratchPcTimer);
   state.pendingScratchPcTimer = setTimeout(() => {
     state.pendingScratchPcTimer = null;
@@ -816,6 +1011,8 @@ function storeScratchToSlot(slot, newName) {
     updateBankFileStatus();
   }
 
+  state.comparingOriginal = false;
+  stashedParamEdits.clear();
   state.cleanPatch = clonePatch(state.patch);
   state.origin = {
     kind: 'ram',
@@ -935,6 +1132,7 @@ function flashFollowKnobsLed() {
 function applyIncomingKnobParam(key, newValue, ccNum, ccVal) {
   const clamped = clampParam(key, newValue);
   if (state.patch.params[key] === clamped) return;
+  stashedParamEdits.delete(key);
   state.patch.params[key] = clamped;
   pendingUiKeys.add(key);
 
@@ -951,23 +1149,26 @@ function applyIncomingKnobParam(key, newValue, ccNum, ccVal) {
 }
 
 function handleIncomingCC(ccNum, ccVal) {
-  if (!state.followKnobs || state.bankTransferActive) return;
+  if (!state.followKnobs || state.bankTransferActive || state.comparingOriginal) return;
 
-  // 1. Continuous MSB CC (8..42)
+  // 1. Continuous MSB CC (8..42) — Pro-800 knobs transmit 7-bit MSB only
   const pMsb = PARAM_BY_CC_MSB.get(ccNum);
   if (pMsb) {
     incomingMsbTime.set(ccNum, performance.now());
     if (pMsb.kind === 'pbRange') {
       applyIncomingKnobParam(pMsb.key, Math.round(ccVal / 4), ccNum, ccVal);
     } else {
-      const prevLsb = state.patch.params[pMsb.key] & 0x7F;
-      const combined = (ccVal << 7) | prevLsb;
-      applyIncomingKnobParam(pMsb.key, combined, ccNum, ccVal);
+      const scaled = decodeContinuousCCMsb(ccVal);
+      const pair = encodeContinuousCCPair(scaled);
+      const prev = hwCcState.get(pMsb.key);
+      if (prev?.lsbTimer) clearTimeout(prev.lsbTimer);
+      hwCcState.set(pMsb.key, { top4: pair.top4, msb: ccVal, lsb: pair.lsb, exactMax: pair.exactMax, lsbTimer: null });
+      applyIncomingKnobParam(pMsb.key, scaled, ccNum, ccVal);
     }
     return;
   }
 
-  // 2. Continuous LSB CC (80..117)
+  // 2. Continuous LSB CC (80..117) — hardware applies (u16 & 0xF000) | (lsb << 5)
   const pLsb = PARAM_BY_CC_LSB.get(ccNum);
   if (pLsb) {
     // Guard against FW 1.4.6 bug #5: Sync Clock Subdivision transmits CC 80 (0x50)
@@ -977,8 +1178,11 @@ function handleIncomingCC(ccNum, ccVal) {
       if (performance.now() - lastMsb > 350) return;
     }
     if (pLsb.kind === 'pbRange') return;
-    const prevMsb = (state.patch.params[pLsb.key] >> 7) & 0x7F;
-    const combined = (prevMsb << 7) | (ccVal & 0x7F);
+    const combined = applyContinuousCCLsb(state.patch.params[pLsb.key], ccVal);
+    const pair = encodeContinuousCCPair(combined);
+    const prev = hwCcState.get(pLsb.key);
+    if (prev?.lsbTimer) clearTimeout(prev.lsbTimer);
+    hwCcState.set(pLsb.key, { top4: pair.top4, msb: pair.msb, lsb: pair.lsb, exactMax: pair.exactMax, lsbTimer: null });
     applyIncomingKnobParam(pLsb.key, combined, ccNum, ccVal);
     return;
   }
@@ -1062,6 +1266,12 @@ function handleMidiMessage(event) {
             ? `Fetched ${code} (/empty) into Scratch & D99`
             : `Fetched ${code} ("${displayName}") into Scratch & D99`,
       });
+      return;
+    }
+
+    const ack = decodeAckSysEx(data);
+    if (ack) {
+      logMidi('rx', 'Write ACK (OK)', data);
       return;
     }
 
@@ -2016,14 +2226,19 @@ function bindEvents() {
     openStoreToDialog();
   });
 
+  el.btnCompareScratch.addEventListener('click', toggleCompareOriginal);
+
   el.btnRevertScratch.addEventListener('click', () => {
     if (!state.scratchDirty) return;
+    const wasComparing = state.comparingOriginal;
+    state.comparingOriginal = false;
+    stashedParamEdits.clear();
     state.patch = clonePatch(state.cleanPatch);
     state.scratchDirty = false;
     refreshAllControls();
     renderBankSidebar();
     persistScratch();
-    if (state.midiOut) sendScratchToD99({ silentOffline: true });
+    if (!wasComparing && state.midiOut) sendScratchToD99({ silentOffline: true });
     setActionStatus(`Reverted scratch to ${state.origin.label}`, 'ok');
   });
 

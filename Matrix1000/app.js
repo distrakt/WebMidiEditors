@@ -76,6 +76,7 @@ const state = {
   cleanPatch: createInitPatch('saw'),
   origin: { kind: 'ram', bank: 0, patchNum: 0, label: 'RAM #000 · INIT SAW' },
   scratchDirty: false,
+  comparingOriginal: false,
 
   // 20-slot RAM group bank state
   workingBank: null,
@@ -90,6 +91,7 @@ const state = {
 };
 
 const controlUpdaters = new Map();
+const stashedParamEdits = new Map(); // byteIdx -> user's edited value (for grey-green reclaim)
 const modUpdaters = [];
 let kbdController = null;
 let promptUnsaved = null;
@@ -120,7 +122,10 @@ const el = {
   storeOriginLabel: document.getElementById('store-origin-label'),
   btnStoreTo: document.getElementById('btn-store-to'),
 
+  btnCompareScratch: document.getElementById('btn-compare-scratch'),
   btnRevertScratch: document.getElementById('btn-revert-scratch'),
+  synthGrid: document.querySelector('.synth-grid'),
+  deepDrawer: document.getElementById('deep-drawer'),
   btnTestNote: document.getElementById('btn-test-note'),
   chkKbdPlay: document.getElementById('chk-kbd-play'),
   kbdToggleLabel: document.querySelector('.kbd-toggle'),
@@ -363,6 +368,58 @@ function formatParamValue(p, val) {
   return String(val).padStart(2, '0');
 }
 
+function updateParamBadge(p, badgeEl, displayedVal) {
+  if (!badgeEl) return;
+  const cleanVal = state.cleanPatch?.params?.[p.byte];
+  if (state.comparingOriginal) {
+    const edited = state.patch?.params?.[p.byte] !== cleanVal;
+    badgeEl.classList.remove('modified');
+    badgeEl.classList.toggle('reverted', edited);
+    badgeEl.title = edited ? 'Viewing original value (Compare mode)' : '';
+    return;
+  }
+  const isDiff = displayedVal !== cleanVal;
+  const hasStash = !isDiff && stashedParamEdits.has(p.byte);
+  badgeEl.classList.toggle('modified', isDiff);
+  badgeEl.classList.toggle('reverted', hasStash);
+  if (isDiff) {
+    badgeEl.title = `Modified (orig ${formatParamValue(p, cleanVal)}) — click badge to revert`;
+  } else if (hasStash) {
+    badgeEl.title = `At original — click badge to reclaim edit (${formatParamValue(p, stashedParamEdits.get(p.byte))})`;
+  } else {
+    badgeEl.title = '';
+  }
+}
+
+function toggleParamAB(byteIdx) {
+  if (state.comparingOriginal) return;
+  const p = PARAM_BY_BYTE.get(byteIdx);
+  if (!p) return;
+  const cleanVal = state.cleanPatch.params[byteIdx];
+  const curVal = state.patch.params[byteIdx];
+
+  if (curVal !== cleanVal) {
+    stashedParamEdits.set(byteIdx, curVal);
+    onUserParamChange(byteIdx, cleanVal, true, { keepStash: true });
+    setActionStatus(`${p.shortName}: original (${formatParamValue(p, cleanVal)}) — click badge to reclaim`);
+  } else if (stashedParamEdits.has(byteIdx)) {
+    const reclaimed = stashedParamEdits.get(byteIdx);
+    stashedParamEdits.delete(byteIdx);
+    onUserParamChange(byteIdx, reclaimed, true, { keepStash: false });
+    setActionStatus(`${p.shortName}: reclaimed edit (${formatParamValue(p, reclaimed)})`);
+  }
+}
+
+function wireParamBadge(badgeEl, byteIdx) {
+  if (!badgeEl) return;
+  badgeEl.addEventListener('click', (e) => {
+    if (!badgeEl.classList.contains('modified') && !badgeEl.classList.contains('reverted')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    toggleParamAB(byteIdx);
+  });
+}
+
 function buildParameterControls() {
   const defaultPatch = createInitPatch('saw');
 
@@ -384,6 +441,8 @@ function buildParameterControls() {
       nameSpan.className = 'param-name';
       nameSpan.htmlFor = `param-b${p.byte}`;
       nameSpan.innerHTML = `<span class="param-num">${numTag}</span><span>${p.shortName}</span>`;
+      const badgeEl = nameSpan.querySelector('.param-num');
+      wireParamBadge(badgeEl, p.byte);
 
       const valSpan = document.createElement('span');
       valSpan.className = 'param-value';
@@ -407,6 +466,7 @@ function buildParameterControls() {
         const pct = p.max === p.min ? 0 : ((sl - p.min) / (p.max - p.min)) * 100;
         input.style.setProperty('--pct', `${pct}%`);
         valSpan.textContent = formatParamValue(p, val);
+        updateParamBadge(p, badgeEl, val);
       };
 
       input.addEventListener('input', () => onUserParamChange(p.byte, fromSlider(Number(input.value)), false));
@@ -428,7 +488,12 @@ function buildParameterControls() {
         </span>
         <span class="toggle-led" aria-hidden="true"></span>
       `;
-      const syncToggle = (val) => btn.setAttribute('aria-pressed', val ? 'true' : 'false');
+      const badgeEl = btn.querySelector('.param-num');
+      wireParamBadge(badgeEl, p.byte);
+      const syncToggle = (val) => {
+        btn.setAttribute('aria-pressed', val ? 'true' : 'false');
+        updateParamBadge(p, badgeEl, val);
+      };
       btn.addEventListener('click', () => onUserParamChange(p.byte, state.patch.params[p.byte] ? 0 : 1, true));
       container.appendChild(btn);
       controlUpdaters.set(p.byte, syncToggle);
@@ -440,6 +505,8 @@ function buildParameterControls() {
       const lbl = document.createElement('span');
       lbl.className = 'param-name';
       lbl.innerHTML = `<span class="param-num">${numTag}</span><span>${p.shortName}</span>`;
+      const badgeEl = lbl.querySelector('.param-num');
+      wireParamBadge(badgeEl, p.byte);
 
       const btnWrap = document.createElement('div');
       btnWrap.className = 'bitmask-buttons';
@@ -459,6 +526,7 @@ function buildParameterControls() {
 
       const syncBits = (val) => {
         buttons.forEach((b, bitIdx) => b.setAttribute('aria-pressed', (val & (1 << bitIdx)) ? 'true' : 'false'));
+        updateParamBadge(p, badgeEl, val);
       };
 
       row.append(lbl, btnWrap);
@@ -472,6 +540,8 @@ function buildParameterControls() {
       const lbl = document.createElement('span');
       lbl.className = 'param-name';
       lbl.innerHTML = `<span class="param-num">${numTag}</span><span>${p.shortName}</span>`;
+      const badgeEl = lbl.querySelector('.param-num');
+      wireParamBadge(badgeEl, p.byte);
 
       const group = document.createElement('div');
       group.className = 'segmented-control';
@@ -489,6 +559,7 @@ function buildParameterControls() {
 
       const syncSeg = (val) => {
         buttons.forEach((b, idx) => b.setAttribute('aria-pressed', idx === val ? 'true' : 'false'));
+        updateParamBadge(p, badgeEl, val);
       };
 
       row.append(lbl, group);
@@ -503,6 +574,8 @@ function buildParameterControls() {
       lbl.className = 'param-name';
       lbl.htmlFor = `param-b${p.byte}`;
       lbl.innerHTML = `<span class="param-num">${numTag}</span><span>${p.shortName}</span>`;
+      const badgeEl = lbl.querySelector('.param-num');
+      wireParamBadge(badgeEl, p.byte);
 
       const sel = document.createElement('select');
       sel.className = 'param-select';
@@ -515,7 +588,10 @@ function buildParameterControls() {
         sel.appendChild(opt);
       }
 
-      const syncSel = (val) => { sel.value = String(val); };
+      const syncSel = (val) => {
+        sel.value = String(val);
+        updateParamBadge(p, badgeEl, val);
+      };
       sel.addEventListener('change', () => { onUserParamChange(p.byte, Number(sel.value), true); sel.blur(); });
 
       row.append(lbl, sel);
@@ -602,11 +678,38 @@ function buildModMatrixControls() {
 }
 
 // ==================== SCRATCH DISPLAY & ENVELOPES ====================
+function displayedPatch() {
+  return state.comparingOriginal ? state.cleanPatch : state.patch;
+}
+
 function updateAllEnvelopes() {
-  const p = state.patch.params;
+  const p = displayedPatch().params;
   renderEnvelopeSvg(el.envSvgEnv1, p[51], p[52], p[53], p[54], 63, '#48b8f0');
   renderEnvelopeSvg(el.envSvgEnv2, p[60], p[61], p[62], p[63], 63, '#2fd67b');
   renderEnvelopeSvg(el.envSvgEnv3, p[69], p[70], p[71], p[72], 63, '#ff9f24');
+}
+
+function refreshCompareUi() {
+  const active = state.comparingOriginal;
+  el.btnCompareScratch.disabled = !state.scratchDirty && !active;
+  el.btnCompareScratch.classList.toggle('active', active);
+  el.btnCompareScratch.setAttribute('aria-pressed', String(active));
+  el.btnCompareScratch.textContent = active ? 'Comparing Orig' : 'Compare';
+  el.synthGrid?.classList.toggle('editor-comparing', active);
+  el.deepDrawer?.classList.toggle('editor-comparing', active);
+}
+
+function toggleCompareOriginal() {
+  if (!state.comparingOriginal && !state.scratchDirty) return;
+  state.comparingOriginal = !state.comparingOriginal;
+  syncAllControlsFromPatch();
+  if (state.comparingOriginal) {
+    if (state.midiOut) sendPatchToEditBuffer(state.cleanPatch, `${state.origin.label} (Compare Original)`, { quiet: true });
+    setActionStatus(`Comparing original (${state.origin.label}) — click Comparing Orig to return to edits`);
+  } else {
+    if (state.midiOut) sendPatchToEditBuffer(state.patch, state.origin.label, { quiet: true });
+    setActionStatus('Returned to your live edits', 'ok');
+  }
 }
 
 function updateOriginDisplay() {
@@ -628,6 +731,7 @@ function updateOriginDisplay() {
   el.originLabel.textContent = o.label;
   el.originDirty.classList.toggle('hidden', !state.scratchDirty);
   el.btnRevertScratch.disabled = !state.scratchDirty;
+  refreshCompareUi();
 
   if (isWritableOrigin()) {
     el.btnStoreOrigin.classList.remove('hidden');
@@ -637,28 +741,29 @@ function updateOriginDisplay() {
   }
 
   if (document.activeElement !== el.hwNameInput) {
-    el.hwNameInput.value = state.patch.name || '';
+    el.hwNameInput.value = displayedPatch().name || '';
   }
   updateSysExPreview();
 }
 
 function updateSysExPreview() {
-  const sysex = encodePatchSysEx(state.patch, { opcode: OPCODE_EDIT_BUFFER });
+  const sysex = encodePatchSysEx(displayedPatch(), { opcode: OPCODE_EDIT_BUFFER });
   el.sysexChecksum.textContent = sysex[273].toString(16).toUpperCase().padStart(2, '0') + 'H';
   el.sysexHexPreview.textContent = toHex(sysex);
 }
 
 function updateModCountBadge() {
-  const count = state.patch.mods.filter((m) => m.src > 0 && m.dst > 0 && m.amt !== 0).length;
+  const count = displayedPatch().mods.filter((m) => m.src > 0 && m.dst > 0 && m.amt !== 0).length;
   el.modActiveCount.textContent = `${count} active mod ${count === 1 ? 'bus' : 'buses'}`;
 }
 
 function syncAllControlsFromPatch() {
+  const activePatch = displayedPatch();
   for (const p of PARAMETERS) {
     const fn = controlUpdaters.get(p.byte);
-    if (fn) fn(state.patch.params[p.byte]);
+    if (fn) fn(activePatch.params[p.byte]);
   }
-  state.patch.mods.forEach((m, i) => {
+  activePatch.mods.forEach((m, i) => {
     if (modUpdaters[i]) modUpdaters[i](m);
   });
   updateAllEnvelopes();
@@ -667,6 +772,8 @@ function syncAllControlsFromPatch() {
 }
 
 function loadIntoScratch(patchObj, origin, { sendToSynth = true } = {}) {
+  state.comparingOriginal = false;
+  stashedParamEdits.clear();
   state.patch = clonePatch(patchObj);
   state.cleanPatch = clonePatch(patchObj);
   state.origin = { ...origin };
@@ -687,7 +794,9 @@ function markScratchChanged() {
   persistScratch();
 }
 
-function onUserParamChange(byteIdx, rawVal, isFinal) {
+function onUserParamChange(byteIdx, rawVal, isFinal, { keepStash = false } = {}) {
+  if (state.comparingOriginal) return;
+  if (!keepStash) stashedParamEdits.delete(byteIdx);
   const def = PARAM_BY_BYTE.get(byteIdx);
   if (!def) return;
   const val = clampParam(def, rawVal);
@@ -854,13 +963,15 @@ async function storeScratchToRam(targetBank, targetNum, hwName = null) {
   }
 
   const label = state.patch.name ? `RAM #${fullStr} · ${state.patch.name}` : `RAM #${fullStr}`;
+  state.comparingOriginal = false;
+  stashedParamEdits.clear();
   state.origin = { kind: 'ram', bank: targetBank, patchNum: targetNum, label };
   state.cleanPatch = clonePatch(state.patch);
   state.scratchDirty = false;
   editThrottle.clear();
 
   persistScratch();
-  updateOriginDisplay();
+  syncAllControlsFromPatch();
   renderBankSidebar();
 
   setActionStatus(
@@ -1864,9 +1975,12 @@ function bindEvents() {
   });
 
   // Utility strip
+  el.btnCompareScratch.addEventListener('click', toggleCompareOriginal);
+
   el.btnRevertScratch.addEventListener('click', () => {
     if (!state.scratchDirty) return;
-    loadIntoScratch(state.cleanPatch, state.origin);
+    const wasComparing = state.comparingOriginal;
+    loadIntoScratch(state.cleanPatch, state.origin, { sendToSynth: !wasComparing });
     setActionStatus(`Reverted Scratch to ${state.origin.label}`, 'ok');
   });
 

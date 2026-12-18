@@ -804,9 +804,25 @@ export function decodePatchSysEx(bytes) {
 }
 
 /**
+ * Detect a Pro-800 SysEx Write ACK (OK):
+ *   F0 00 20 32 00 01 24 00 01 00 00 F7
+ */
+export function decodeAckSysEx(bytes) {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (data.length < 12 || data[0] !== 0xF0 || data[data.length - 1] !== 0xF7) return null;
+  for (let i = 0; i < SYSEX_HEADER.length; i++) {
+    if (data[i] !== SYSEX_HEADER[i]) return null;
+  }
+  if (data[8] === 0x01 && data[9] === 0x00 && data[10] === 0x00) {
+    return { ok: true };
+  }
+  return null;
+}
+
+/**
  * Detect a Pro-800 SysEx reply indicating an unwritten / empty preset slot:
  *  - Bare 2-byte empty SysEx: F0 F7 (what FW 1.4.6 sends for unwritten slots!)
- *  - Error opcode 0x01 (e.g. F0 00 20 32 00 01 24 00 01 00 01 F7)
+ *  - Error opcode 0x01 with non-zero status (e.g. F0 00 20 32 00 01 24 00 01 00 01 F7)
  *  - Dump opcode 0x78 for slot 0..399 whose payload lacks the 0x006116A5 patch magic
  */
 export function decodeEmptySlotSysEx(bytes) {
@@ -821,6 +837,8 @@ export function decodeEmptySlotSysEx(bytes) {
 
   const cmd = data[8];
   if (cmd === 0x01) {
+    // 01 00 00 is Write ACK (OK), not an error/empty slot
+    if (data.length >= 12 && data[9] === 0x00 && data[10] === 0x00) return null;
     return { empty: true, slot: null, reason: 'error-01' };
   }
   if (cmd === CMD_WRITE && data.length >= 12) {
@@ -876,6 +894,63 @@ export function encodeBankAndProgramChange(channel, slot) {
 }
 
 /**
+ * Pro-800 FW 1.4.x 11-bit continuous CC encoding.
+ * Hardware-verified behavior:
+ *   - Coarse CC (MSB, 8..42) sets the full 16-bit parameter via 7-bit scaling (~msb * 65535 / 127).
+ *   - Fine CC (LSB, 80..117) executes:  u16 = (u16 & 0xF000) | (lsb << 5)
+ *     keeping only the top 4 bits (16 buckets of ~62.4 LED units) and placing 7-bit LSB in bits 11..5.
+ * This yields true 11-bit (2,048-step, ~0.49 LED unit) resolution across 0..999.
+ */
+export function encodeContinuousCCPair(v14) {
+  const c = Math.max(0, Math.min(MAX_14BIT, Math.round(Number(v14) || 0)));
+  if (c >= MAX_14BIT) {
+    // MSB=127 alone hits exact 0xFFFF (999); a trailing LSB=127 would truncate to 0xFFE0 (998.5).
+    return { top4: 0xF000, msb: 127, lsb: 127, exactMax: true };
+  }
+  const u16 = v14ToU16(c);
+  const u11 = Math.min(2047, (u16 + 16) >>> 5);
+  const top4 = ((u11 >>> 7) & 0x0F) << 12;
+  const lsb = u11 & 0x7F;
+  const target = top4 | (lsb << 5);
+
+  const inBucket = (m) => {
+    if (m < 0 || m > 127) return false;
+    const a = Math.floor((m * 65535) / 127);
+    const b = ((m << 9) | (m << 2)) & 0xFFFF;
+    return (a & 0xF000) === top4 && (b & 0xF000) === top4;
+  };
+
+  let msb = Math.round((target * 127) / 65535);
+  if (!inBucket(msb)) {
+    for (const d of [1, -1, 2, -2]) {
+      if (inBucket(msb + d)) {
+        msb += d;
+        break;
+      }
+    }
+  }
+  return { top4, msb, lsb, exactMax: false };
+}
+
+/**
+ * Decode an incoming 7-bit MSB CC (0..127) from Pro-800 knobs into our 14-bit range (0..16383).
+ */
+export function decodeContinuousCCMsb(ccVal) {
+  const c = Math.max(0, Math.min(127, Math.round(Number(ccVal) || 0)));
+  return Math.round((c * MAX_14BIT) / 127);
+}
+
+/**
+ * Apply an incoming Pro-800 Fine/LSB CC (0..127) onto an existing 14-bit value,
+ * matching hardware `(u16 & 0xF000) | (lsb << 5)`.
+ */
+export function applyContinuousCCLsb(curV14, lsb) {
+  const u16 = v14ToU16(curV14);
+  const nextU16 = (u16 & 0xF000) | ((lsb & 0x7F) << 5);
+  return u16ToV14(nextU16);
+}
+
+/**
  * Encode a live parameter change as one or two 3-byte MIDI CC messages.
  */
 export function encodeParamCCs(channel, key, value) {
@@ -885,8 +960,10 @@ export function encodeParamCCs(channel, key, value) {
   const val = clampParam(key, value);
 
   if (p.kind === 'u16') {
-    const msb = (val >> 7) & 0x7F;
-    const lsb = val & 0x7F;
+    const { msb, lsb, exactMax } = encodeContinuousCCPair(val);
+    if (exactMax) {
+      return [new Uint8Array([0xB0 | ch, p.ccMsb, msb])];
+    }
     return [
       new Uint8Array([0xB0 | ch, p.ccMsb, msb]),
       new Uint8Array([0xB0 | ch, p.ccLsb, lsb]),
@@ -895,10 +972,7 @@ export function encodeParamCCs(channel, key, value) {
 
   if (p.kind === 'pbRange') {
     const msb = Math.min(127, val << 2);
-    return [
-      new Uint8Array([0xB0 | ch, p.ccMsb, msb]),
-      new Uint8Array([0xB0 | ch, p.ccLsb, 0]),
-    ];
+    return [new Uint8Array([0xB0 | ch, p.ccMsb, msb])];
   }
 
   if (p.kind === 'toggle' || p.kind === 'lfoBit') {
