@@ -20,15 +20,12 @@ import {
   decodePatchSysEx,
 } from './pro800-midi.js';
 import {
+  createBankStore,
   todayDateString,
-  sanitizeFilename as sharedSanitizeFilename,
   supportsFileSystemAccess,
-  createHandleStore,
   writeTextToHandle,
-  pickOpenBankFile as sharedPickOpen,
-  pickSaveBankFile as sharedPickSave,
   triggerDownload,
-} from '../common/file-io.js';
+} from '../common/bank-store-factory.js';
 
 export {
   todayDateString,
@@ -66,20 +63,6 @@ export const RAM_GROUPS = (() => {
   }
   return groups;
 })();
-
-const WORKING_BANK_KEY = 'behringer-pro800-working-bank-v1';
-const ARCHIVE_BANKS_KEY = 'behringer-pro800-bank-archive-v1';
-const SCRATCH_STATE_KEY = 'behringer-pro800-scratch-v1';
-const handleStore = createHandleStore('behringer-pro800-fs-handles-v1');
-
-export function sanitizeFilename(name) {
-  return sharedSanitizeFilename(name, 'pro800-bank');
-}
-
-export const saveRememberedFileHandle = (h) => handleStore.save(h);
-export const loadRememberedFileHandle = () => handleStore.load();
-export const pickOpenBankFile = () => sharedPickOpen('Pro-800 Bank (.json) or SysEx (.syx)');
-export const pickSaveBankFile = (name) => sharedPickSave(name, 'Behringer Pro-800 Bank JSON (.json)');
 
 export function getGroupInfo(groupId) {
   return RAM_GROUPS[Math.max(0, Math.min(RAM_GROUPS.length - 1, Number(groupId) || 0))];
@@ -175,129 +158,70 @@ export function normalizeBank(raw) {
   return base;
 }
 
-export function countPopulatedSlots(bank) {
-  const count = getGroupSlotCount(bank?.groupId ?? 0);
-  let populated = 0;
-  for (let i = 0; i < count; i++) {
-    if (bank?.slots?.[i] && !bank.slots[i].empty) populated++;
-  }
-  return populated;
-}
-
-export function loadWorkingBank() {
-  try {
-    const raw = localStorage.getItem(WORKING_BANK_KEY);
-    if (!raw) return createEmptyBank();
-    return normalizeBank(JSON.parse(raw));
-  } catch {
-    return createEmptyBank();
-  }
-}
-
-export function saveWorkingBank(bank) {
-  bank.updated = new Date().toISOString();
-  try {
-    localStorage.setItem(WORKING_BANK_KEY, JSON.stringify(bank));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function loadScratchState() {
-  try {
-    const raw = localStorage.getItem(SCRATCH_STATE_KEY);
-    if (!raw) return null;
-    const obj = JSON.parse(raw);
-    if (!obj || !obj.patch) return null;
-    return {
-      patch: clonePatch(obj.patch),
-      cleanPatch: clonePatch(obj.cleanPatch || obj.patch),
-      origin: obj.origin || { kind: 'init', slot: null, label: 'Init 1-Osc Saw' },
-      dirty: Boolean(obj.dirty),
-    };
-  } catch {
-    return null;
-  }
-}
-
-export function saveScratchState({ patch, cleanPatch, origin, dirty }) {
-  try {
-    localStorage.setItem(
-      SCRATCH_STATE_KEY,
-      JSON.stringify({ patch, cleanPatch, origin, dirty })
-    );
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-export function loadArchiveBanks() {
-  try {
-    const raw = localStorage.getItem(ARCHIVE_BANKS_KEY);
-    if (!raw) return [];
-    const arr = JSON.parse(raw);
-    if (!Array.isArray(arr)) return [];
-    return arr.map((b) => normalizeBank(b));
-  } catch {
-    return [];
-  }
-}
-
-export function saveArchiveBanks(banks) {
-  try {
-    localStorage.setItem(ARCHIVE_BANKS_KEY, JSON.stringify(banks));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function addBankToArchive(bank, archiveName) {
-  const archives = loadArchiveBanks();
-  const snapshot = normalizeBank(JSON.parse(JSON.stringify(bank)));
-  snapshot.id = `p800-arch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  snapshot.name = (archiveName || bank.name || `${todayDateString()} Pro-800 Bank`).trim();
-  for (let i = 0; i < MAX_GROUP_SIZE; i++) {
-    snapshot.slots[i].synced = false;
-  }
-  archives.unshift(snapshot);
-  saveArchiveBanks(archives);
-  return { snapshot, archives };
-}
-
-export function deleteArchiveBank(bankId) {
-  const archives = loadArchiveBanks().filter((b) => b.id !== bankId);
-  saveArchiveBanks(archives);
-  return archives;
-}
-
-export function serializeBankJson(bank) {
-  const g = getGroupInfo(bank.groupId);
-  const clean = {
-    version: 1,
-    synth: 'behringer-pro-800',
-    name: bank.name || `${todayDateString()} Pro-800 Bank`,
-    groupId: g.id,
-    created: bank.created || todayDateString(),
-    updated: new Date().toISOString(),
-    slots: bank.slots.slice(0, g.count).map((s) => ({
+const store = createBankStore({
+  synthId: 'behringer-pro-800',
+  defaultExportName: 'Pro-800 Bank',
+  archiveIdPrefix: 'p800-arch',
+  workingBankKey: 'behringer-pro800-working-bank-v1',
+  archiveBanksKey: 'behringer-pro800-bank-archive-v1',
+  scratchStateKey: 'behringer-pro800-scratch-v1',
+  handleDbName: 'behringer-pro800-fs-handles-v1',
+  filenameFallback: 'pro800-bank',
+  openPickerDesc: 'Pro-800 Bank (.json) or SysEx (.syx)',
+  savePickerDesc: 'Behringer Pro-800 Bank JSON (.json)',
+  jsonSlotsError: 'Not a valid Pro-800 bank JSON file (missing "slots" array)',
+  createEmptyBank,
+  normalizeBank,
+  forEachSlot: (bank, fn) => {
+    const count = getGroupSlotCount(bank?.groupId ?? 0);
+    for (let i = 0; i < count; i++) {
+      fn(bank?.slots?.[i], i);
+    }
+  },
+  forEachAllSlots: (bank, fn) => {
+    for (let i = 0; i < MAX_GROUP_SIZE; i++) {
+      fn(bank?.slots?.[i], i);
+    }
+  },
+  getExportGroupId: (bank) => getGroupInfo(bank.groupId).id,
+  serializeSlots: (bank) => {
+    const g = getGroupInfo(bank.groupId);
+    return bank.slots.slice(0, g.count).map((s) => ({
       name: s.name || '',
       notes: s.notes || '',
       empty: Boolean(s.empty),
       patch: clonePatch(s.patch),
-    })),
-  };
-  return JSON.stringify(clean, null, 2) + '\n';
-}
+    }));
+  },
+  validateJsonSlots: (parsed) => Array.isArray(parsed.slots),
+  normalizeScratch: (obj) => ({
+    patch: clonePatch(obj.patch),
+    cleanPatch: clonePatch(obj.cleanPatch || obj.patch),
+    origin: obj.origin || { kind: 'init', slot: null, label: 'Init 1-Osc Saw' },
+    dirty: Boolean(obj.dirty),
+  }),
+  decodeSingleSysEx: decodePatchSysEx,
+});
 
-export function parseBankJson(text) {
-  const parsed = JSON.parse(text);
-  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.slots)) {
-    throw new Error('Not a valid Pro-800 bank JSON file (missing "slots" array)');
-  }
-  return normalizeBank(parsed);
-}
+export const {
+  sanitizeFilename,
+  saveRememberedFileHandle,
+  loadRememberedFileHandle,
+  pickOpenBankFile,
+  pickSaveBankFile,
+  countPopulatedSlots,
+  loadWorkingBank,
+  saveWorkingBank,
+  loadScratchState,
+  saveScratchState,
+  loadArchiveBanks,
+  saveArchiveBanks,
+  addBankToArchive,
+  deleteArchiveBank,
+  serializeBankJson,
+  parseBankJson,
+  decodeMultiSysEx,
+} = store;
 
 export function encodeBankSysEx(bank) {
   const g = getGroupInfo(bank.groupId);
@@ -315,31 +239,6 @@ export function encodeBankSysEx(bank) {
     out.set(msg, i * PATCH_SYSEX_LENGTH);
   }
   return out;
-}
-
-export function decodeMultiSysEx(bytes) {
-  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  const patches = [];
-  let i = 0;
-  while (i < data.length) {
-    if (data[i] !== 0xF0) {
-      i++;
-      continue;
-    }
-    let end = i + 1;
-    while (end < data.length && data[end] !== 0xF7) {
-      end++;
-    }
-    if (end < data.length && data[end] === 0xF7) {
-      const slice = data.subarray(i, end + 1);
-      const decoded = decodePatchSysEx(slice);
-      if (decoded) patches.push(decoded);
-      i = end + 1;
-    } else {
-      break;
-    }
-  }
-  return patches;
 }
 
 export function bankFromSysExPatches(patches, bankName = 'Imported Pro-800 SysEx', groupId = 0) {

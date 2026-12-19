@@ -12,15 +12,12 @@ import {
   MAX_SYSEX_LENGTH,
 } from './max-midi.js';
 import {
+  createBankStore,
   todayDateString,
-  sanitizeFilename as sharedSanitizeFilename,
   supportsFileSystemAccess,
-  createHandleStore,
   writeTextToHandle,
-  pickOpenBankFile as sharedPickOpen,
-  pickSaveBankFile as sharedPickSave,
   triggerDownload,
-} from '../common/file-io.js';
+} from '../common/bank-store-factory.js';
 
 export {
   todayDateString,
@@ -33,20 +30,6 @@ export const RAM_SLOT_MIN = 80;
 export const RAM_SLOT_MAX = 98;       // 19 user RAM slots (80–98)
 export const RAM_SLOT_COUNT = 19;
 export const SCRATCH_RAM_SLOT = 99;   // Reserved MAX RAM slot for live Scratchpad
-
-const WORKING_BANK_KEY = 'sci-max-working-bank-v1';
-const ARCHIVE_BANKS_KEY = 'sci-max-bank-archive-v1';
-const SCRATCH_STATE_KEY = 'sci-max-scratch-v1';
-const handleStore = createHandleStore('sci-max-fs-handles-v1');
-
-export function sanitizeFilename(name) {
-  return sharedSanitizeFilename(name, 'max-bank');
-}
-
-export const saveRememberedFileHandle = (h) => handleStore.save(h);
-export const loadRememberedFileHandle = () => handleStore.load();
-export const pickOpenBankFile = () => sharedPickOpen('MAX Bank (.json) or SysEx (.syx)');
-export const pickSaveBankFile = (name) => sharedPickSave(name, 'Sequential Circuits MAX Bank JSON (.json)');
 
 export function cloneParams(params) {
   const out = {};
@@ -107,132 +90,72 @@ export function normalizeBank(raw) {
   return base;
 }
 
-export function countPopulatedSlots(bank) {
-  let count = 0;
-  for (let s = RAM_SLOT_MIN; s <= RAM_SLOT_MAX; s++) {
-    if (bank?.slots?.[s] && !bank.slots[s].empty) count++;
-  }
-  return count;
-}
+const store = createBankStore({
+  synthId: 'sci-max',
+  defaultExportName: 'MAX Bank',
+  archiveIdPrefix: 'arch',
+  stampArchivedAt: true,
+  workingBankKey: 'sci-max-working-bank-v1',
+  archiveBanksKey: 'sci-max-bank-archive-v1',
+  scratchStateKey: 'sci-max-scratch-v1',
+  handleDbName: 'sci-max-fs-handles-v1',
+  filenameFallback: 'max-bank',
+  openPickerDesc: 'MAX Bank (.json) or SysEx (.syx)',
+  savePickerDesc: 'Sequential Circuits MAX Bank JSON (.json)',
+  jsonSlotsError: 'Not a valid MAX bank JSON file (missing "slots" object)',
+  createEmptyBank,
+  normalizeBank,
+  forEachSlot: (bank, fn) => {
+    for (let s = RAM_SLOT_MIN; s <= RAM_SLOT_MAX; s++) {
+      fn(bank?.slots?.[s], s);
+    }
+  },
+  serializeSlots: (bank) => {
+    const out = {};
+    for (let s = RAM_SLOT_MIN; s <= RAM_SLOT_MAX; s++) {
+      const slot = bank.slots[s];
+      out[s] = {
+        name: slot.name || '',
+        notes: slot.notes || '',
+        empty: Boolean(slot.empty),
+        params: cloneParams(slot.params),
+      };
+    }
+    return out;
+  },
+  validateJsonSlots: (parsed) => Boolean(parsed.slots),
+  normalizeScratch: (obj) => ({
+    patch: cloneParams(obj.patch),
+    cleanPatch: cloneParams(obj.cleanPatch || obj.patch),
+    patchName: typeof obj.patchName === 'string' ? obj.patchName.slice(0, 40) : '',
+    cleanPatchName: typeof obj.cleanPatchName === 'string' ? obj.cleanPatchName.slice(0, 40) : '',
+    origin: obj.origin || { kind: 'init', label: 'Init Saw', slot: null },
+    dirty: Boolean(obj.dirty),
+  }),
+  decodeSingleSysEx: decodeSoundDumpSysEx,
+});
 
-export function loadWorkingBank() {
-  try {
-    const raw = localStorage.getItem(WORKING_BANK_KEY);
-    if (!raw) return createEmptyBank();
-    return normalizeBank(JSON.parse(raw));
-  } catch {
-    return createEmptyBank();
-  }
-}
-
-export function saveWorkingBank(bank) {
-  bank.updated = new Date().toISOString();
-  try {
-    localStorage.setItem(WORKING_BANK_KEY, JSON.stringify(bank));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function loadScratchState() {
-  try {
-    const raw = localStorage.getItem(SCRATCH_STATE_KEY);
-    if (!raw) return null;
-    const obj = JSON.parse(raw);
-    if (!obj || !obj.patch) return null;
-    return {
-      patch: cloneParams(obj.patch),
-      cleanPatch: cloneParams(obj.cleanPatch || obj.patch),
-      patchName: typeof obj.patchName === 'string' ? obj.patchName.slice(0, 40) : '',
-      cleanPatchName: typeof obj.cleanPatchName === 'string' ? obj.cleanPatchName.slice(0, 40) : '',
-      origin: obj.origin || { kind: 'init', label: 'Init Saw', slot: null },
-      dirty: Boolean(obj.dirty),
-    };
-  } catch {
-    return null;
-  }
-}
+export const {
+  sanitizeFilename,
+  saveRememberedFileHandle,
+  loadRememberedFileHandle,
+  pickOpenBankFile,
+  pickSaveBankFile,
+  countPopulatedSlots,
+  loadWorkingBank,
+  saveWorkingBank,
+  loadScratchState,
+  loadArchiveBanks,
+  saveArchiveBanks,
+  addBankToArchive,
+  deleteArchiveBank,
+  serializeBankJson,
+  parseBankJson,
+  decodeMultiSysEx,
+} = store;
 
 export function saveScratchState({ patch, cleanPatch, patchName = '', cleanPatchName = '', origin, dirty }) {
-  try {
-    localStorage.setItem(
-      SCRATCH_STATE_KEY,
-      JSON.stringify({ patch, cleanPatch, patchName, cleanPatchName, origin, dirty })
-    );
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-export function loadArchiveBanks() {
-  try {
-    const raw = localStorage.getItem(ARCHIVE_BANKS_KEY);
-    if (!raw) return [];
-    const arr = JSON.parse(raw);
-    if (!Array.isArray(arr)) return [];
-    return arr.map((b) => normalizeBank(b));
-  } catch {
-    return [];
-  }
-}
-
-export function saveArchiveBanks(banks) {
-  try {
-    localStorage.setItem(ARCHIVE_BANKS_KEY, JSON.stringify(banks));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function addBankToArchive(bank, archiveName) {
-  const archives = loadArchiveBanks();
-  const snapshot = normalizeBank(JSON.parse(JSON.stringify(bank)));
-  snapshot.id = `arch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  snapshot.name = (archiveName || bank.name || `${todayDateString()} Bank`).trim();
-  snapshot.archivedAt = new Date().toISOString();
-  for (let s = RAM_SLOT_MIN; s <= RAM_SLOT_MAX; s++) {
-    snapshot.slots[s].synced = false;
-  }
-  archives.unshift(snapshot);
-  saveArchiveBanks(archives);
-  return { snapshot, archives };
-}
-
-export function deleteArchiveBank(bankId) {
-  const archives = loadArchiveBanks().filter((b) => b.id !== bankId);
-  saveArchiveBanks(archives);
-  return archives;
-}
-
-export function serializeBankJson(bank) {
-  const clean = {
-    version: 1,
-    synth: 'sci-max',
-    name: bank.name || `${todayDateString()} MAX Bank`,
-    created: bank.created || todayDateString(),
-    updated: new Date().toISOString(),
-    slots: {},
-  };
-  for (let s = RAM_SLOT_MIN; s <= RAM_SLOT_MAX; s++) {
-    const slot = bank.slots[s];
-    clean.slots[s] = {
-      name: slot.name || '',
-      notes: slot.notes || '',
-      empty: Boolean(slot.empty),
-      params: cloneParams(slot.params),
-    };
-  }
-  return JSON.stringify(clean, null, 2) + '\n';
-}
-
-export function parseBankJson(text) {
-  const parsed = JSON.parse(text);
-  if (!parsed || typeof parsed !== 'object' || !parsed.slots) {
-    throw new Error('Not a valid MAX bank JSON file (missing "slots" object)');
-  }
-  return normalizeBank(parsed);
+  store.saveScratchState({ patch, cleanPatch, patchName, cleanPatchName, origin, dirty });
 }
 
 /**
@@ -247,31 +170,6 @@ export function encodeBankSysEx(bank) {
     out.set(msg, i * MAX_SYSEX_LENGTH);
   }
   return out;
-}
-
-export function decodeMultiSysEx(bytes) {
-  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  const patches = [];
-  let i = 0;
-  while (i < data.length) {
-    if (data[i] !== 0xF0) {
-      i++;
-      continue;
-    }
-    let end = i + 1;
-    while (end < data.length && data[end] !== 0xF7) {
-      end++;
-    }
-    if (end < data.length && data[end] === 0xF7) {
-      const slice = data.subarray(i, end + 1);
-      const decoded = decodeSoundDumpSysEx(slice);
-      if (decoded) patches.push(decoded);
-      i = end + 1;
-    } else {
-      break;
-    }
-  }
-  return patches;
 }
 
 export function bankFromSysExPatches(patches, bankName = 'Imported SysEx Bank') {

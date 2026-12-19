@@ -65,6 +65,10 @@ import {
 import { createKeyboardController } from '../common/kbd-play.js';
 import { renderEnvelopeSvg, createMidiLogger } from '../common/ui-helpers.js';
 import { createUnsavedDialog } from '../common/dialogs.js';
+import { createWebMidiHost } from '../common/webmidi-host.js';
+import { createParamControls } from '../common/param-controls.js';
+import { createArchiveBrowser } from '../common/archive-browser.js';
+import { createGroupFileIO } from '../common/group-file-io.js';
 
 // ==================== APPLICATION STATE ====================
 const STORAGE_KEY = 'behringer-pro800-editor-prefs-v1';
@@ -90,15 +94,13 @@ const state = {
   // Disconnected Scratch Buffer (never overwrites stored slots until Store)
   patch: createInitPatch('saw'),
   cleanPatch: createInitPatch('saw'),
-  origin: { kind: 'ram', slot: 0, label: 'RAM A00 · Init 1-Osc Saw' },
+  origin: { kind: 'ram', slot: 0, label: 'A00 · Init 1-Osc Saw' },
   scratchDirty: false,
   comparingOriginal: false,
 
   // Working RAM group bank state
   workingBank: null,
   archives: [],
-  sessionRefBanks: [],
-  selectedBrowserBankId: null,
   activeFileHandle: null,
   activeFileName: '',
   fileDirty: false,
@@ -106,8 +108,6 @@ const state = {
   pendingStoreResolve: null,
 };
 
-const controlUpdaters = new Map();
-const stashedParamEdits = new Map(); // key -> user's edited value (for grey-green reclaim)
 let kbdController = null;
 let promptUnsaved = null;
 
@@ -300,21 +300,36 @@ function setActionStatus(text, tone = '') {
   el.actionStatus.className = `toast-slot ${tone}`.trim();
 }
 
-function setMidiStatus(text, level = 'warn') {
-  el.midiStatus.className = `status-pill status-${level}`;
-  el.midiStatus.querySelector('.status-text').textContent = text;
-}
-
-function showBanner(html) {
-  el.midiBanner.innerHTML = html;
-  el.midiBanner.classList.remove('hidden');
-}
-
-function hideBanner() {
-  el.midiBanner.classList.add('hidden');
-}
-
 const logMidi = createMidiLogger(el.midiLog, { maxEntries: 150, compactLongThreshold: 18 });
+
+const midiHost = createWebMidiHost({
+  synthName: 'Behringer Pro-800',
+  readyLogMessage: 'Web MIDI SysEx access granted (Behringer Pro-800 FW 1.4.4+ / 0x6F)',
+  portNameMatch: /pro[\s-]?800/i,
+  elements: {
+    midiIn: el.midiIn,
+    midiOut: el.midiOut,
+    btnRefreshMidi: el.btnRefreshMidi,
+    midiStatus: el.midiStatus,
+    midiBanner: el.midiBanner,
+  },
+  getSavedPortNames: () => {
+    const p = loadPrefs();
+    return { inName: p.midiInName, outName: p.midiOutName };
+  },
+  onMidiMessage: handleMidiMessage,
+  onConnectionChange: ({ midiAccess, midiIn, midiOut, inChanged, outChanged, userInitiated }) => {
+    state.midiAccess = midiAccess;
+    state.midiIn = midiIn;
+    state.midiOut = midiOut;
+    if (userInitiated) savePrefs();
+    if (midiIn && midiOut && (inChanged || outChanged)) {
+      requestFirmwareVersion();
+    }
+  },
+  logMidi,
+  setActionStatus,
+});
 
 function isWritableOrigin() {
   return (
@@ -409,223 +424,30 @@ function formatParamValue(p, val) {
   return String(val);
 }
 
-function updateParamBadge(p, badgeEl, displayedVal) {
-  if (!badgeEl) return;
-  const cleanVal = state.cleanPatch?.params?.[p.key];
-  if (state.comparingOriginal) {
-    const edited = state.patch?.params?.[p.key] !== cleanVal;
-    badgeEl.classList.remove('modified');
-    badgeEl.classList.toggle('reverted', edited);
-    badgeEl.title = edited ? 'Viewing original value (Compare mode)' : '';
-    return;
-  }
-  const isDiff = displayedVal !== cleanVal;
-  const hasStash = !isDiff && stashedParamEdits.has(p.key);
-  badgeEl.classList.toggle('modified', isDiff);
-  badgeEl.classList.toggle('reverted', hasStash);
-  if (isDiff) {
-    badgeEl.title = `Modified (orig ${formatParamValue(p, cleanVal)}) — click badge to revert`;
-  } else if (hasStash) {
-    badgeEl.title = `At original — click badge to reclaim edit (${formatParamValue(p, stashedParamEdits.get(p.key))})`;
-  } else {
-    badgeEl.title = '';
-  }
-}
-
-function toggleParamAB(key) {
-  if (state.comparingOriginal) return;
-  const p = PARAM_BY_KEY.get(key);
-  if (!p) return;
-  const cleanVal = state.cleanPatch.params[key];
-  const curVal = state.patch.params[key];
-
-  if (curVal !== cleanVal) {
-    stashedParamEdits.set(key, curVal);
-    onParamUserEdit(key, cleanVal, { keepStash: true, forceFull: true });
-    setActionStatus(`${p.shortName}: original (${formatParamValue(p, cleanVal)}) — click badge to reclaim`);
-  } else if (stashedParamEdits.has(key)) {
-    const reclaimed = stashedParamEdits.get(key);
-    stashedParamEdits.delete(key);
-    onParamUserEdit(key, reclaimed, { keepStash: false, forceFull: true });
-    setActionStatus(`${p.shortName}: reclaimed edit (${formatParamValue(p, reclaimed)})`);
-  }
-}
-
-function wireParamBadge(badgeEl, key) {
-  if (!badgeEl) return;
-  badgeEl.addEventListener('click', (e) => {
-    if (!badgeEl.classList.contains('modified') && !badgeEl.classList.contains('reverted')) return;
-    e.preventDefault();
-    e.stopPropagation();
-    toggleParamAB(key);
-  });
-}
-
-function buildParameterControls() {
-  const defaultPatch = createInitPatch('saw');
-
-  for (const p of PARAMETERS) {
-    const container = document.querySelector(
-      `[data-section="${p.section}"][data-group="${p.group}"]`
-    );
-    if (!container) continue;
-
-    const ccTag =
-      typeof p.ccMsb === 'number'
-        ? `CC${p.ccMsb}`
-        : typeof p.cc === 'number'
-          ? `CC${p.cc}`
-          : '';
-
-    if (p.type === 'slider') {
-      const row = document.createElement('div');
-      row.className = 'param-slider-row';
-      row.title = `${p.name}${ccTag ? ' (' + ccTag + ')' : ''}${p.hint ? ' — ' + p.hint : ''} · Double-click to reset`;
-
-      const labelRow = document.createElement('div');
-      labelRow.className = 'param-label-row';
-
-      const nameEl = document.createElement('label');
-      nameEl.className = 'param-name';
-      nameEl.htmlFor = `param-${p.key}`;
-      nameEl.innerHTML = `<span class="param-num">${ccTag}</span><span>${p.shortName}</span>`;
-      const badgeEl = nameEl.querySelector('.param-num');
-      wireParamBadge(badgeEl, p.key);
-
-      const valSpan = document.createElement('span');
-      valSpan.className = 'param-value';
-
-      labelRow.append(nameEl, valSpan);
-
-      const input = document.createElement('input');
-      input.type = 'range';
-      input.id = `param-${p.key}`;
-      input.className = 'max-slider';
-      input.min = String(p.min);
-      input.max = String(p.max);
-      input.step = '1';
-      if (p.bipolar) input.classList.add('bipolar');
-
-      const updateVisual = (val) => {
-        input.value = String(val);
-        valSpan.textContent = formatParamValue(p, val);
-        const pct = ((val - p.min) / (p.max - p.min || 1)) * 100;
-        input.style.setProperty('--pct', `${pct}%`);
-        updateParamBadge(p, badgeEl, val);
-      };
-
-      input.addEventListener('input', () => {
-        onParamUserEdit(p.key, Number(input.value));
-      });
-      input.addEventListener('dblclick', () => {
-        onParamUserEdit(p.key, defaultPatch.params[p.key]);
-      });
-
-      row.append(labelRow, input);
-      container.appendChild(row);
-      controlUpdaters.set(p.key, updateVisual);
-    } else if (p.type === 'toggle') {
-      const compact = container.classList.contains('switch-row');
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.id = `param-${p.key}`;
-      btn.className = 'toggle-btn';
-      btn.title = `${p.name}${ccTag ? ' (' + ccTag + ')' : ''}${p.hint ? ' — ' + p.hint : ''}`;
-      btn.innerHTML = compact
-        ? `<span class="toggle-left"><span class="param-num param-num-mini">${p.cc ?? ''}</span><span>${p.shortName}</span></span><span class="toggle-led"></span>`
-        : `<span class="toggle-left"><span class="param-num">${ccTag}</span><span>${p.shortName}</span></span><span class="toggle-led"></span>`;
-      const badgeEl = btn.querySelector('.param-num');
-      wireParamBadge(badgeEl, p.key);
-
-      const updateVisual = (val) => {
-        const on = Boolean(val);
-        btn.classList.toggle('active', on);
-        btn.setAttribute('aria-pressed', String(on));
-        updateParamBadge(p, badgeEl, val);
-      };
-
-      btn.addEventListener('click', () => {
-        onParamUserEdit(p.key, state.patch.params[p.key] ? 0 : 1);
-      });
-
-      container.appendChild(btn);
-      controlUpdaters.set(p.key, updateVisual);
-    } else if (p.type === 'segmented') {
-      const stacked = p.options.length > 4;
-      const row = document.createElement('div');
-      row.className = stacked ? 'bitmask-row' : 'param-segmented-row';
-      row.title = `${p.name}${ccTag ? ' (' + ccTag + ')' : ''}${p.hint ? ' — ' + p.hint : ''}`;
-
-      const nameEl = document.createElement('span');
-      nameEl.className = 'param-name';
-      nameEl.innerHTML = `<span class="param-num">${ccTag}</span><span>${p.shortName}</span>`;
-      const badgeEl = nameEl.querySelector('.param-num');
-      wireParamBadge(badgeEl, p.key);
-
-      const group = document.createElement('div');
-      group.className = 'segmented-control';
-      group.setAttribute('role', 'group');
-
-      const buttons = p.options.map((optLabel, idx) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'seg-btn';
-        b.textContent = optLabel;
-        if (stacked) b.style.flex = '1';
-        b.addEventListener('click', () => {
-          onParamUserEdit(p.key, idx);
-        });
-        group.appendChild(b);
-        return b;
-      });
-
-      const updateVisual = (val) => {
-        buttons.forEach((b, idx) => {
-          b.setAttribute('aria-pressed', idx === val ? 'true' : 'false');
-        });
-        updateParamBadge(p, badgeEl, val);
-      };
-
-      row.append(nameEl, group);
-      container.appendChild(row);
-      controlUpdaters.set(p.key, updateVisual);
-    } else if (p.type === 'select') {
-      const row = document.createElement('div');
-      row.className = 'param-select-row';
-      row.title = `${p.name}${ccTag ? ' (' + ccTag + ')' : ''}${p.hint ? ' — ' + p.hint : ''}`;
-
-      const nameEl = document.createElement('label');
-      nameEl.className = 'param-name';
-      nameEl.htmlFor = `param-${p.key}`;
-      nameEl.innerHTML = `<span class="param-num">${ccTag}</span><span>${p.shortName}</span>`;
-      const badgeEl = nameEl.querySelector('.param-num');
-      wireParamBadge(badgeEl, p.key);
-
-      const sel = document.createElement('select');
-      sel.id = `param-${p.key}`;
-      sel.className = 'param-select';
-      p.options.forEach((optLabel, idx) => {
-        const o = document.createElement('option');
-        o.value = String(idx);
-        o.textContent = optLabel;
-        sel.appendChild(o);
-      });
-
-      const updateVisual = (val) => {
-        sel.value = String(val);
-        updateParamBadge(p, badgeEl, val);
-      };
-
-      sel.addEventListener('change', () => {
-        onParamUserEdit(p.key, Number(sel.value));
-      });
-
-      row.append(nameEl, sel);
-      container.appendChild(row);
-      controlUpdaters.set(p.key, updateVisual);
-    }
-  }
-}
+const defaultSawPatch = createInitPatch('saw');
+const paramControls = createParamControls({
+  parameters: PARAMETERS,
+  getId: (p) => p.key,
+  getBadgeText: (p) =>
+    typeof p.ccMsb === 'number'
+      ? `CC${p.ccMsb}`
+      : typeof p.cc === 'number'
+        ? `CC${p.cc}`
+        : '',
+  getCompactBadgeText: (p) => String(p.cc ?? ''),
+  getTooltip: (p, { badgeText, isSlider }) =>
+    `${p.name}${badgeText ? ' (' + badgeText + ')' : ''}${p.hint ? ' — ' + p.hint : ''}${isSlider ? ' · Double-click to reset' : ''}`,
+  formatValue: formatParamValue,
+  getDefaultValue: (p) => defaultSawPatch.params[p.key],
+  getValue: (id) => state.patch.params[id],
+  getCleanValue: (id) => state.cleanPatch?.params?.[id],
+  isComparing: () => state.comparingOriginal,
+  onChange: (id, val, { keepStash, fromBadge }) => {
+    if (!fromBadge && !keepStash && clampParam(id, val) === state.patch.params[id]) return;
+    onParamUserEdit(id, val, { keepStash, forceFull: Boolean(fromBadge) });
+  },
+  setActionStatus,
+});
 
 // ==================== UI REFRESH ====================
 function displayedPatch() {
@@ -672,7 +494,7 @@ function refreshToolbarAndOrigin() {
   if (writable) {
     const code = formatSlotCode(state.origin.slot);
     el.ledPresetNum.textContent = code;
-    el.ledPresetType.textContent = 'RAM';
+    el.ledPresetType.textContent = 'USR';
     el.ledPresetType.className = 'led-badge ram';
     el.btnStoreOrigin.classList.remove('hidden');
     el.storeOriginLabel.textContent = `Store to ${code}`;
@@ -695,11 +517,7 @@ function refreshToolbarAndOrigin() {
 }
 
 function refreshAllControls() {
-  const activePatch = displayedPatch();
-  for (const p of PARAMETERS) {
-    const updater = controlUpdaters.get(p.key);
-    if (updater) updater(activePatch.params[p.key]);
-  }
+  paramControls.syncAll();
   refreshEnvelopePreviews();
   refreshToolbarAndOrigin();
   refreshSysExPreview();
@@ -715,7 +533,7 @@ function refreshDirtyState() {
 // ==================== SCRATCH BUFFER LIFECYCLE ====================
 function loadIntoScratch(patch, origin, { sendToSynth = true, statusMsg = '' } = {}) {
   state.comparingOriginal = false;
-  stashedParamEdits.clear();
+  paramControls.clearStash();
   state.patch = clonePatch(patch);
   state.cleanPatch = clonePatch(state.patch);
   state.origin = { ...origin };
@@ -758,12 +576,11 @@ async function confirmDiscardOrStore(nextActionLabel) {
 // ==================== USER PARAMETER EDITS ====================
 function onParamUserEdit(key, value, { keepStash = false, forceFull = false } = {}) {
   if (state.comparingOriginal) return;
-  if (!keepStash) stashedParamEdits.delete(key);
+  if (!keepStash) paramControls.deleteStash(key);
   const clamped = clampParam(key, value);
   state.patch.params[key] = clamped;
 
-  const updater = controlUpdaters.get(key);
-  if (updater) updater(clamped);
+  paramControls.syncOne(key, clamped);
 
   if (key.startsWith('vcf') || key.startsWith('vca')) {
     refreshEnvelopePreviews();
@@ -1007,17 +824,16 @@ function storeScratchToSlot(slot, newName) {
           synced: hwStored,
         };
     saveWorkingBank(state.workingBank);
-    state.fileDirty = true;
-    updateBankFileStatus();
+    groupFileIO.markDirty();
   }
 
   state.comparingOriginal = false;
-  stashedParamEdits.clear();
+  paramControls.clearStash();
   state.cleanPatch = clonePatch(state.patch);
   state.origin = {
     kind: 'ram',
     slot: targetSlot,
-    label: markingEmpty ? `RAM ${code} · (Empty)` : `RAM ${code} · ${cleanName}`,
+    label: markingEmpty ? `${code} · (Empty)` : `${code} · ${cleanName}`,
   };
   state.scratchDirty = false;
   refreshAllControls();
@@ -1102,8 +918,7 @@ function flushPendingKnobUi() {
   uiRafId = null;
   let envTouched = false;
   for (const key of pendingUiKeys) {
-    const updater = controlUpdaters.get(key);
-    if (updater) updater(state.patch.params[key]);
+    paramControls.syncOne(key, state.patch.params[key]);
     if (key.startsWith('vcf') || key.startsWith('vca')) envTouched = true;
   }
   pendingUiKeys.clear();
@@ -1132,7 +947,7 @@ function flashFollowKnobsLed() {
 function applyIncomingKnobParam(key, newValue, ccNum, ccVal) {
   const clamped = clampParam(key, newValue);
   if (state.patch.params[key] === clamped) return;
-  stashedParamEdits.delete(key);
+  paramControls.deleteStash(key);
   state.patch.params[key] = clamped;
   pendingUiKeys.add(key);
 
@@ -1212,7 +1027,7 @@ function handleMidiMessage(event) {
         (ver.major === 1 && ver.minor < 4) ||
         (ver.major === 1 && ver.minor === 4 && ver.patch < 4);
       if (isTooOld) {
-        showBanner(
+        midiHost.showBanner(
           `Detected Pro-800 firmware <strong>v${ver.text}</strong>. SysEx patch dumps work best on <strong>Firmware 1.4.4+</strong> (update via Behringer SynthTribe).`
         );
       }
@@ -1256,7 +1071,7 @@ function handleMidiMessage(event) {
 
       const origin = isScratch
         ? { kind: 'scratch', slot: null, label: `Fetched D99 · ${displayName}` }
-        : { kind: 'ram', slot: decoded.slot, label: `RAM ${code} · ${displayName}` };
+        : { kind: 'ram', slot: decoded.slot, label: `${code} · ${displayName}` };
 
       loadIntoScratch(decoded.patch, origin, {
         sendToSynth: !isScratch,
@@ -1310,22 +1125,6 @@ function handleMidiMessage(event) {
 }
 
 // ==================== BANK SIDEBAR UI ====================
-function updateBankFileStatus() {
-  const pill = el.bankFileStatus;
-  if (state.activeFileName) {
-    pill.textContent = state.fileDirty
-      ? `● ${state.activeFileName} (unsaved)`
-      : `✓ ${state.activeFileName}`;
-    pill.className = `bank-file-pill ${state.fileDirty ? 'dirty' : 'linked'}`;
-    pill.title = state.fileDirty
-      ? `Modified since last save to ${state.activeFileName} (Cmd/Ctrl+S to save)`
-      : `Linked to ${state.activeFileName}`;
-  } else {
-    pill.textContent = state.fileDirty ? 'Local auto-save · not yet saved to disk' : 'Local auto-save';
-    pill.className = `bank-file-pill ${state.fileDirty ? 'dirty' : ''}`;
-  }
-}
-
 function renderBankSidebar() {
   const bank = state.workingBank;
   if (!bank) return;
@@ -1386,10 +1185,10 @@ function renderBankSidebar() {
       dot.title = 'Scratch has unsaved edits relative to this slot';
     } else if (slot.synced) {
       dot.classList.add('synced');
-      dot.title = 'In sync with Pro-800 RAM';
+      dot.title = 'In sync with Pro-800';
     } else if (!slot.empty) {
       dot.classList.add('modified');
-      dot.title = 'Not yet stored to Pro-800 RAM';
+      dot.title = 'Not yet stored to Pro-800';
     }
 
     metaEl.append(renameBtn, dot);
@@ -1440,7 +1239,7 @@ async function selectSidebarSlot(idx) {
 
   loadIntoScratch(
     patch,
-    { kind: 'ram', slot: addr.fullSlot, label: `RAM ${addr.code} · ${displayName}` },
+    { kind: 'ram', slot: addr.fullSlot, label: `${addr.code} · ${displayName}` },
     {
       sendToSynth: true,
       statusMsg: `Loaded ${addr.code} "${displayName}" into Scratch & D99`,
@@ -1476,14 +1275,13 @@ function startInlineSlotRename(idx, nameEl) {
         slot.synced = false;
       }
       saveWorkingBank(state.workingBank);
-      state.fileDirty = true;
-      updateBankFileStatus();
+      groupFileIO.markDirty();
 
       if (isWritableOrigin() && state.origin.slot === addr.fullSlot) {
         const isNowEmpty = state.workingBank.slots[idx].empty;
         state.origin.label = isNowEmpty
-          ? `RAM ${addr.code} · (Empty)`
-          : `RAM ${addr.code} · ${val || `Patch ${addr.code}`}`;
+          ? `${addr.code} · (Empty)`
+          : `${addr.code} · ${val || `Patch ${addr.code}`}`;
         if (!state.scratchDirty) {
           state.patch.name = isNowEmpty ? '' : val;
           state.cleanPatch.name = isNowEmpty ? '' : val;
@@ -1514,8 +1312,7 @@ function swapSidebarSlots(a, b) {
   state.workingBank.slots[a].synced = false;
   state.workingBank.slots[b].synced = false;
   saveWorkingBank(state.workingBank);
-  state.fileDirty = true;
-  updateBankFileStatus();
+  groupFileIO.markDirty();
   renderBankSidebar();
   const addrA = slotToHardwareAddress(state.workingBank.groupId, a).code;
   const addrB = slotToHardwareAddress(state.workingBank.groupId, b).code;
@@ -1644,8 +1441,7 @@ async function fetchWholeGroupFromPro800() {
 
     if (fetched > 0 || emptyCount > 0) {
       saveWorkingBank(state.workingBank);
-      state.fileDirty = false;
-      updateBankFileStatus();
+      groupFileIO.markClean();
       renderBankSidebar();
       if (fetched === 0) {
         setActionStatus(`All ${emptyCount} slots in ${g.label} are empty on Pro-800`, 'ok');
@@ -1668,314 +1464,151 @@ async function fetchWholeGroupFromPro800() {
 }
 
 // ==================== BANK FILE OPEN / SAVE / EXPORT ====================
-async function saveWorkingBankToDisk(forceSaveAs = false) {
-  const jsonText = serializeBankJson(state.workingBank);
-  const defaultFilename = `${sanitizeFilename(state.workingBank.name)}.pro800bank.json`;
-
-  if (supportsFileSystemAccess()) {
-    try {
-      let handle = forceSaveAs ? null : state.activeFileHandle;
-      if (!handle) {
-        handle = await pickSaveBankFile(defaultFilename);
-        state.activeFileHandle = handle;
-        state.activeFileName = handle.name;
-        await saveRememberedFileHandle(handle);
-      }
-      await writeTextToHandle(handle, jsonText);
-      state.fileDirty = false;
-      updateBankFileStatus();
-      setActionStatus(`Saved group to ${handle.name}`, 'ok');
-      return true;
-    } catch (err) {
-      if (err.name === 'AbortError') return false;
-      setActionStatus(`File save failed (${err.message}) — downloading copy`, 'error');
-    }
-  }
-
-  triggerDownload(jsonText, defaultFilename, 'application/json');
-  state.activeFileName = defaultFilename;
-  state.fileDirty = false;
-  updateBankFileStatus();
-  setActionStatus(`Downloaded ${defaultFilename}`, 'ok');
-  return true;
-}
-
-async function openBankFromFileObj(file, handle = null) {
-  if (!(await confirmDiscardOrStore('open a different group'))) return;
-  try {
-    const lower = file.name.toLowerCase();
-    let loadedBank;
-    if (lower.endsWith('.json')) {
-      const text = await file.text();
-      loadedBank = parseBankJson(text);
-    } else {
-      const buf = new Uint8Array(await file.arrayBuffer());
-      const patches = decodeMultiSysEx(buf);
-      if (patches.length === 0) {
-        setActionStatus('No valid Pro-800 SysEx patches found in file', 'error');
-        return;
-      }
-      loadedBank = bankFromSysExPatches(
-        patches,
-        file.name.replace(/\.(syx|bin)$/i, ''),
-        state.workingBank.groupId
-      );
-    }
-
+const groupFileIO = createGroupFileIO({
+  elements: el,
+  state,
+  fileSuffix: '.pro800bank.json',
+  syxInvalidMessage: 'No valid Pro-800 SysEx patches found in file',
+  getWorkingBank: () => state.workingBank,
+  serializeBankJson,
+  parseBankJson,
+  decodeMultiSysEx,
+  bankFromSysExPatches: (patches, name) => bankFromSysExPatches(patches, name, state.workingBank.groupId),
+  encodeBankSysEx,
+  getSyxExportInfo: (bank, sysex) => {
+    const g = getGroupInfo(bank.groupId);
+    const filename = `${sanitizeFilename(bank.name)}.syx`;
+    return {
+      filename,
+      statusMessage: `Exported ${g.count}-patch group (${sysex.length} bytes) as ${filename}`,
+    };
+  },
+  saveRememberedFileHandle,
+  loadRememberedFileHandle,
+  guardUnsavedChanges: confirmDiscardOrStore,
+  onBankLoaded: (loadedBank) => {
     state.workingBank = loadedBank;
     saveWorkingBank(state.workingBank);
     populateBrowserDestOptions();
-    if (handle && lower.endsWith('.json')) {
-      state.activeFileHandle = handle;
-      state.activeFileName = handle.name;
-      await saveRememberedFileHandle(handle);
-      state.fileDirty = false;
-    } else {
-      state.activeFileHandle = null;
-      state.activeFileName = '';
-      state.fileDirty = true;
-    }
-    updateBankFileStatus();
-
     const addr0 = slotToHardwareAddress(state.workingBank.groupId, 0);
     const slot0 = state.workingBank.slots[0];
     loadIntoScratch(
       slot0.patch,
-      { kind: 'ram', slot: addr0.fullSlot, label: `RAM ${addr0.code} · ${slot0.name || `Patch ${addr0.code}`}` },
+      { kind: 'ram', slot: addr0.fullSlot, label: `${addr0.code} · ${slot0.name || `Patch ${addr0.code}`}` },
       { sendToSynth: true, statusMsg: `Opened group "${state.workingBank.name}"` }
     );
-  } catch (err) {
-    setActionStatus(`Could not open group: ${err.message}`, 'error');
-  }
-}
+  },
+  setActionStatus,
+});
 
-async function triggerOpenBank() {
-  if (supportsFileSystemAccess()) {
-    try {
-      const handle = await pickOpenBankFile();
-      const file = await handle.getFile();
-      await openBankFromFileObj(file, handle);
-      return;
-    } catch (err) {
-      if (err.name === 'AbortError') return;
-    }
-  }
-  el.fileOpenBank.click();
-}
-
-function exportWorkingBankSysEx() {
-  const g = getGroupInfo(state.workingBank.groupId);
-  const sysex = encodeBankSysEx(state.workingBank);
-  const filename = `${sanitizeFilename(state.workingBank.name)}.syx`;
-  triggerDownload(sysex, filename, 'application/octet-stream');
-  setActionStatus(`Exported ${g.count}-patch group (${sysex.length} bytes) as ${filename}`, 'ok');
-}
-
-// ==================== ARCHIVE & START NEW ====================
-async function openStashDialog() {
-  if (!(await confirmDiscardOrStore('archive and start a new group'))) return;
-  const today = todayDateString();
-  const currentName = (state.workingBank.name || 'Pro-800 Group').trim();
-  el.stashArchiveName.value = /^\d{4}-\d{2}-\d{2}/.test(currentName)
-    ? currentName
-    : `${today} ${currentName}`;
-  el.stashNextName.value = `${today} Pro-800 Group`;
-  el.stashDialog.showModal();
-  el.stashArchiveName.focus();
-  el.stashArchiveName.select();
-}
-
-function performStashAndNew(e) {
-  e.preventDefault();
-  const archiveName = el.stashArchiveName.value.trim() || `${todayDateString()} Pro-800 Bank`;
-  const nextName = el.stashNextName.value.trim() || `${todayDateString()} Pro-800 Bank`;
-  const downloadBackup = el.chkStashDownload.checked;
-
-  const { snapshot, archives } = addBankToArchive(state.workingBank, archiveName);
-  state.archives = archives;
-
-  if (downloadBackup) {
-    triggerDownload(
-      serializeBankJson(snapshot),
-      `${sanitizeFilename(archiveName)}.pro800bank.json`,
-      'application/json'
-    );
-  }
-
-  state.workingBank = createEmptyBank(nextName, state.workingBank.groupId);
-  saveWorkingBank(state.workingBank);
-  state.activeFileHandle = null;
-  state.activeFileName = '';
-  state.fileDirty = false;
-  updateBankFileStatus();
-  el.stashDialog.close();
-
-  const addr0 = slotToHardwareAddress(state.workingBank.groupId, 0);
-  const s0 = state.workingBank.slots[0];
-  loadIntoScratch(
-    s0.patch,
-    { kind: 'ram', slot: addr0.fullSlot, label: `RAM ${addr0.code} · ${s0.name}` },
-    { sendToSynth: true, statusMsg: `Archived "${archiveName}" and started fresh "${nextName}"` }
-  );
-}
-
-// ==================== ARCHIVE & BORROW BROWSER ====================
-function getAllBrowserBanks() {
-  return [
-    ...state.sessionRefBanks.map((b) => ({ ...b, _source: 'disk' })),
-    ...state.archives.map((b) => ({ ...b, _source: 'archive' })),
-  ];
-}
-
-function openBankBrowser() {
-  populateBrowserDestOptions();
-  const activeIdx = isWritableOrigin() ? findGroupSlotIndex(state.origin.slot) : 0;
-  el.browserDestSlot.value = String(activeIdx >= 0 ? activeIdx : 0);
-
-  const all = getAllBrowserBanks();
-  if (!state.selectedBrowserBankId || !all.some((b) => b.id === state.selectedBrowserBankId)) {
-    state.selectedBrowserBankId = all[0]?.id ?? null;
-  }
-  renderBankBrowser();
-  el.bankBrowserDialog.showModal();
-}
-
-function renderBankBrowser() {
-  const all = getAllBrowserBanks();
-  el.browserBankList.innerHTML = '';
-
-  if (all.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'browser-empty';
-    empty.textContent = 'No archived groups yet. Use "Archive & New" or "Open File from Disk…" above.';
-    el.browserBankList.appendChild(empty);
-    el.browserSelectedTitle.textContent = 'No group selected';
-    el.browserSelectedMeta.textContent = '';
-    el.btnBrowserLoadWhole.disabled = true;
-    el.btnBrowserDelete.disabled = true;
-    el.browserPatchList.innerHTML = '';
-    return;
-  }
-
-  let selected = all.find((b) => b.id === state.selectedBrowserBankId) || all[0];
-  state.selectedBrowserBankId = selected.id;
-
-  for (const bank of all) {
+// ==================== STASH & ARCHIVE / BORROW BROWSER ====================
+const archiveBrowser = createArchiveBrowser({
+  elements: el,
+  defaultGroupLabel: 'Pro-800 Group',
+  backupFileSuffix: '.pro800bank.json',
+  syxInvalidMessage: 'No valid Pro-800 SysEx patches in selected file',
+  auditionTooltip: 'Send directly to Pro-800 live slot D99 without modifying your working bank',
+  getWorkingBank: () => state.workingBank,
+  getArchives: () => state.archives,
+  setArchives: (next) => { state.archives = next; },
+  countPopulatedSlots,
+  getSlotCount: (bank) => getGroupInfo(bank.groupId).count,
+  getSlotEntries: (bank) => {
     const g = getGroupInfo(bank.groupId);
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.className = `browser-bank-item${bank.id === selected.id ? ' active' : ''}`;
-    item.innerHTML = `
-      <span class="browser-bank-name"></span>
-      <span class="browser-bank-sub"></span>
-    `;
-    item.querySelector('.browser-bank-name').textContent = bank.name;
-    item.querySelector('.browser-bank-sub').textContent =
-      `${bank._source === 'disk' ? 'Disk file' : 'Archive'} · ${countPopulatedSlots(bank)}/${g.count} patches`;
-    item.addEventListener('click', () => {
-      state.selectedBrowserBankId = bank.id;
-      renderBankBrowser();
-    });
-    el.browserBankList.appendChild(item);
-  }
-
-  const selG = getGroupInfo(selected.groupId);
-  el.browserSelectedTitle.textContent = selected.name;
-  el.browserSelectedMeta.textContent = `${selected.created || ''} · ${countPopulatedSlots(selected)}/${selG.count} populated`;
-  el.btnBrowserLoadWhole.disabled = false;
-  el.btnBrowserDelete.disabled = selected._source !== 'archive';
-
-  el.browserPatchList.innerHTML = '';
-  for (let i = 0; i < selG.count; i++) {
-    const slot = selected.slots[i];
-    const addr = slotToHardwareAddress(selected.groupId, i);
-    const row = document.createElement('div');
-    row.className = `browser-patch-row${slot.empty ? ' empty' : ''}`;
-
-    const num = document.createElement('span');
-    num.className = 'slot-num';
-    num.textContent = addr.code;
-
-    const name = document.createElement('span');
-    name.className = 'browser-patch-name';
-    name.textContent = slot.empty ? '— Empty —' : slot.name || `Patch ${addr.code}`;
-
-    const actions = document.createElement('div');
-    actions.className = 'browser-patch-actions';
-
-    const btnAudition = document.createElement('button');
-    btnAudition.type = 'button';
-    btnAudition.className = 'btn btn-mini';
-    btnAudition.textContent = 'Audition';
-    btnAudition.title = 'Send directly to Pro-800 live slot D99 without modifying your working bank';
-    btnAudition.addEventListener('click', () => {
-      if (!ensureMidiOut()) return;
-      sendPatchToD99(slot.patch, { label: `(Audition "${slot.name || addr.code}")` });
-      setActionStatus(`Auditioning "${slot.name || addr.code}" on D99`, 'ok');
-    });
-
-    const btnPull = document.createElement('button');
-    btnPull.type = 'button';
-    btnPull.className = 'btn btn-mini btn-secondary';
-    btnPull.textContent = 'Pull →';
-    btnPull.title = 'Copy into the selected destination slot in your active working bank';
-    btnPull.addEventListener('click', () => {
-      const destIdx = Number(el.browserDestSlot.value) || 0;
-      const destAddr = slotToHardwareAddress(state.workingBank.groupId, destIdx);
-      const cloned = clonePatch(slot.patch);
-      const label = slot.name || `Patch ${addr.code}`;
-      cloned.name = label;
-      state.workingBank.slots[destIdx] = {
-        name: label,
-        notes: slot.notes || '',
-        patch: cloned,
-        empty: false,
-        synced: false,
-      };
-      saveWorkingBank(state.workingBank);
-      state.fileDirty = true;
-      updateBankFileStatus();
-      renderBankSidebar();
-      setActionStatus(`Pulled "${label}" into group slot ${destAddr.code}`, 'ok');
-      const curG = getGroupInfo(state.workingBank.groupId);
-      if (destIdx + 1 < curG.count) el.browserDestSlot.value = String(destIdx + 1);
-    });
-
-    actions.append(btnAudition, btnPull);
-    row.append(num, name, actions);
-    el.browserPatchList.appendChild(row);
-  }
-}
-
-async function openReferenceFileIntoBrowser(file) {
-  try {
-    const lower = file.name.toLowerCase();
-    let refBank;
-    if (lower.endsWith('.json')) {
-      refBank = parseBankJson(await file.text());
-    } else {
-      const patches = decodeMultiSysEx(new Uint8Array(await file.arrayBuffer()));
-      if (patches.length === 0) {
-        setActionStatus('No valid Pro-800 SysEx patches in selected file', 'error');
-        return;
-      }
-      refBank = bankFromSysExPatches(patches, file.name.replace(/\.(syx|bin)$/i, ''), 0);
+    const out = [];
+    for (let i = 0; i < g.count; i++) {
+      const slot = bank.slots[i];
+      const addr = slotToHardwareAddress(bank.groupId, i);
+      out.push({
+        key: i,
+        numText: addr.code,
+        nameText: slot.empty ? '— Empty —' : slot.name || `Patch ${addr.code}`,
+        empty: Boolean(slot.empty),
+        slot,
+      });
     }
-    refBank.id = `ref-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    state.sessionRefBanks.unshift(refBank);
-    state.selectedBrowserBankId = refBank.id;
-    renderBankBrowser();
-    setActionStatus(`Opened "${refBank.name}" for browsing`, 'ok');
-  } catch (err) {
-    setActionStatus(`Could not read reference bank: ${err.message}`, 'error');
-  }
-}
+    return out;
+  },
+  onBeforeOpenBrowser: populateBrowserDestOptions,
+  getDefaultDestValue: () => {
+    const activeIdx = isWritableOrigin() ? findGroupSlotIndex(state.origin.slot) : 0;
+    return activeIdx >= 0 ? activeIdx : 0;
+  },
+  getDestLabel: (val) => slotToHardwareAddress(state.workingBank.groupId, Number(val) || 0).code,
+  todayDateString,
+  sanitizeFilename,
+  supportsFileSystemAccess,
+  pickOpenBankFile,
+  pickSaveBankFile,
+  writeTextToHandle,
+  triggerDownload,
+  addBankToArchive,
+  deleteArchiveBank,
+  serializeBankJson,
+  parseBankJson,
+  decodeMultiSysEx,
+  bankFromSysExPatches,
+  guardUnsavedScratch: confirmDiscardOrStore,
+  onStartFreshGroup: (nextName, archiveName) => {
+    state.workingBank = createEmptyBank(nextName, state.workingBank.groupId);
+    saveWorkingBank(state.workingBank);
+    populateBrowserDestOptions();
+    groupFileIO.unlink(false);
+    const addr0 = slotToHardwareAddress(state.workingBank.groupId, 0);
+    const s0 = state.workingBank.slots[0];
+    loadIntoScratch(
+      s0.patch,
+      { kind: 'ram', slot: addr0.fullSlot, label: `${addr0.code} · ${s0.name}` },
+      { sendToSynth: true, statusMsg: `Archived "${archiveName}" and started fresh "${nextName}"` }
+    );
+  },
+  onLoadWholeGroup: (cloned) => {
+    state.workingBank = cloned;
+    saveWorkingBank(state.workingBank);
+    populateBrowserDestOptions();
+    groupFileIO.unlink(true);
+    const addr0 = slotToHardwareAddress(state.workingBank.groupId, 0);
+    const s0 = state.workingBank.slots[0];
+    loadIntoScratch(
+      s0.patch,
+      { kind: 'ram', slot: addr0.fullSlot, label: `${addr0.code} · ${s0.name || `Patch ${addr0.code}`}` },
+      { sendToSynth: true, statusMsg: `Loaded group "${state.workingBank.name}"` }
+    );
+  },
+  onAuditionSlot: ({ numText, slot }) => {
+    if (!ensureMidiOut()) return;
+    sendPatchToD99(slot.patch, { label: `(Audition "${slot.name || numText}")` });
+    setActionStatus(`Auditioning "${slot.name || numText}" on D99`, 'ok');
+  },
+  onPullSlot: ({ numText, slot }, destVal) => {
+    const destIdx = Number(destVal) || 0;
+    const destAddr = slotToHardwareAddress(state.workingBank.groupId, destIdx);
+    const cloned = clonePatch(slot.patch);
+    const label = slot.name || `Patch ${numText}`;
+    cloned.name = label;
+    state.workingBank.slots[destIdx] = {
+      name: label,
+      notes: slot.notes || '',
+      patch: cloned,
+      empty: false,
+      synced: false,
+    };
+    saveWorkingBank(state.workingBank);
+    groupFileIO.markDirty();
+    renderBankSidebar();
+    setActionStatus(`Pulled "${label}" into group slot ${destAddr.code}`, 'ok');
+    const curG = getGroupInfo(state.workingBank.groupId);
+    return destIdx + 1 < curG.count ? String(destIdx + 1) : null;
+  },
+  onArchiveListChanged: renderBankSidebar,
+  setActionStatus,
+});
 
 // ==================== SINGLE PATCH IMPORT / EXPORT / RANDOMIZE ====================
 function exportCurrentPatchSysEx() {
   const sysex = encodePatchSysEx(state.patch, SCRATCH_SLOT);
   const tag = sanitizeFilename(state.patch.name || 'pro800-patch');
-  triggerDownload(sysex, `${tag}.syx`, 'application/octet-stream');
+  triggerDownload(`${tag}.syx`, sysex, 'application/octet-stream');
   setActionStatus(`Exported ${tag}.syx (${sysex.length} bytes)`, 'ok');
 }
 
@@ -2062,138 +1695,15 @@ async function randomizePatch() {
   );
 }
 
-// ==================== WEB MIDI SETUP ====================
-function populateMidiPorts() {
-  if (!state.midiAccess) return;
-  const prefs = loadPrefs();
-  const prevInId = state.midiIn?.id || '';
-  const prevOutId = state.midiOut?.id || '';
-
-  const inputs = Array.from(state.midiAccess.inputs.values());
-  const outputs = Array.from(state.midiAccess.outputs.values());
-
-  el.midiIn.innerHTML = '<option value="">— No MIDI In —</option>';
-  for (const port of inputs) {
-    const o = document.createElement('option');
-    o.value = port.id;
-    o.textContent = port.name || `Input ${port.id}`;
-    el.midiIn.appendChild(o);
-  }
-
-  el.midiOut.innerHTML = '<option value="">— No MIDI Out —</option>';
-  for (const port of outputs) {
-    const o = document.createElement('option');
-    o.value = port.id;
-    o.textContent = port.name || `Output ${port.id}`;
-    el.midiOut.appendChild(o);
-  }
-
-  const pickPort = (list, prevId, prefName) => {
-    if (prevId && list.some((p) => p.id === prevId)) return prevId;
-    if (prefName) {
-      const byName = list.find((p) => p.name === prefName);
-      if (byName) return byName.id;
-    }
-    const byPro800 = list.find((p) => /pro[\s-]?800/i.test(p.name || ''));
-    if (byPro800) return byPro800.id;
-    return '';
-  };
-
-  const chosenIn = pickPort(inputs, prevInId, prefs.midiInName);
-  const chosenOut = pickPort(outputs, prevOutId, prefs.midiOutName);
-
-  el.midiIn.value = chosenIn;
-  el.midiOut.value = chosenOut;
-  attachMidiIn(chosenIn);
-  attachMidiOut(chosenOut);
-  updateMidiStatusPill();
-}
-
-function attachMidiIn(portId) {
-  if (state.midiIn) state.midiIn.onmidimessage = null;
-  state.midiIn = portId && state.midiAccess ? state.midiAccess.inputs.get(portId) || null : null;
-  if (state.midiIn) {
-    state.midiIn.onmidimessage = handleMidiMessage;
-    logMidi('info', `MIDI In connected: ${state.midiIn.name}`);
-    if (state.midiOut) requestFirmwareVersion();
-  }
-}
-
-function attachMidiOut(portId) {
-  state.midiOut = portId && state.midiAccess ? state.midiAccess.outputs.get(portId) || null : null;
-  if (state.midiOut) {
-    logMidi('info', `MIDI Out connected: ${state.midiOut.name}`);
-    if (state.midiIn) requestFirmwareVersion();
-  }
-}
-
-function updateMidiStatusPill() {
-  if (!state.midiAccess) {
-    setMidiStatus('MIDI Unavailable', 'err');
-    return;
-  }
-  if (state.midiOut && state.midiIn) {
-    setMidiStatus('MIDI In & Out Ready', 'ok');
-  } else if (state.midiOut) {
-    setMidiStatus('MIDI Out Only', 'ok');
-  } else if (state.midiIn) {
-    setMidiStatus('MIDI In Only', 'warn');
-  } else {
-    setMidiStatus('Select MIDI Ports', 'warn');
-  }
-}
-
-async function initWebMidi() {
-  if (!navigator.requestMIDIAccess) {
-    setMidiStatus('No Web MIDI API', 'err');
-    showBanner(
-      '<strong>Web MIDI API not available.</strong> Open this editor in Chrome, Edge, Opera, or Brave over <code>http://localhost</code> or <code>https://</code>.'
-    );
-    return;
-  }
-
-  try {
-    state.midiAccess = await navigator.requestMIDIAccess({ sysex: true });
-    hideBanner();
-    state.midiAccess.onstatechange = () => populateMidiPorts();
-    populateMidiPorts();
-    logMidi('info', 'Web MIDI SysEx access granted (Behringer Pro-800 FW 1.4.4+ / 0x6F)');
-  } catch (err) {
-    setMidiStatus('SysEx Denied', 'err');
-    showBanner(
-      `<strong>Web MIDI SysEx access was denied</strong> (${err.message}). Allow MIDI SysEx permission in your browser and click <strong>Refresh</strong>.`
-    );
-  }
-}
-
 // ==================== EVENT WIRING ====================
 function bindEvents() {
-  el.midiIn.addEventListener('change', () => {
-    attachMidiIn(el.midiIn.value);
-    savePrefs();
-    updateMidiStatusPill();
-  });
-
-  el.midiOut.addEventListener('change', () => {
-    attachMidiOut(el.midiOut.value);
-    savePrefs();
-    updateMidiStatusPill();
-  });
+  midiHost.bind();
 
   el.midiChannel.addEventListener('change', () => {
     kbdController.releaseAll(false);
     state.channel = Number(el.midiChannel.value) || 1;
     savePrefs();
     setActionStatus(`MIDI Channel set to ${state.channel}`);
-  });
-
-  el.btnRefreshMidi.addEventListener('click', () => {
-    if (state.midiAccess) {
-      populateMidiPorts();
-      setActionStatus('MIDI ports refreshed');
-    } else {
-      initWebMidi();
-    }
   });
 
   el.btnToggleSidebar.addEventListener('click', () => {
@@ -2232,7 +1742,7 @@ function bindEvents() {
     if (!state.scratchDirty) return;
     const wasComparing = state.comparingOriginal;
     state.comparingOriginal = false;
-    stashedParamEdits.clear();
+    paramControls.clearStash();
     state.patch = clonePatch(state.cleanPatch);
     state.scratchDirty = false;
     refreshAllControls();
@@ -2309,8 +1819,7 @@ function bindEvents() {
   el.bankNameInput.addEventListener('input', () => {
     state.workingBank.name = el.bankNameInput.value;
     saveWorkingBank(state.workingBank);
-    state.fileDirty = true;
-    updateBankFileStatus();
+    groupFileIO.markDirty();
   });
 
   el.ramGroupSelect.addEventListener('change', async () => {
@@ -2343,7 +1852,7 @@ function bindEvents() {
       if (choice === 'store-origin') {
         await storeWholeGroupToPro800();
       } else if (choice === 'store-as') {
-        const saved = await saveWorkingBankToDisk(false);
+        const saved = await groupFileIO.save(false);
         if (!saved) {
           el.ramGroupSelect.value = String(prevId);
           return;
@@ -2357,12 +1866,9 @@ function bindEvents() {
       fresh.slots[i] = createEmptySlot(null);
     }
     state.workingBank = fresh;
-    state.activeFileHandle = null;
-    state.activeFileName = '';
-    state.fileDirty = false;
     saveWorkingBank(state.workingBank);
     populateBrowserDestOptions();
-    updateBankFileStatus();
+    groupFileIO.unlink(false);
     renderBankSidebar();
 
     if (state.midiIn && state.midiOut) {
@@ -2430,24 +1936,13 @@ function bindEvents() {
     const addr = slotToHardwareAddress(state.workingBank.groupId, activeIdx);
     state.workingBank.slots[activeIdx] = createEmptySlot(null);
     saveWorkingBank(state.workingBank);
-    state.fileDirty = true;
-    updateBankFileStatus();
+    groupFileIO.markDirty();
     renderBankSidebar();
     setActionStatus(`Cleared slot ${addr.code} (Store Group will mark it /empty on Pro-800)`);
   });
 
-  el.btnBankOpen.addEventListener('click', triggerOpenBank);
-  el.btnBankSave.addEventListener('click', () => saveWorkingBankToDisk(false));
-  el.btnBankSaveAs.addEventListener('click', () => saveWorkingBankToDisk(true));
-  el.btnBankExportSyx.addEventListener('click', exportWorkingBankSysEx);
-  el.fileOpenBank.addEventListener('change', () => {
-    const f = el.fileOpenBank.files?.[0];
-    el.fileOpenBank.value = '';
-    if (f) openBankFromFileObj(f, null);
-  });
-
-  el.btnStashNew.addEventListener('click', openStashDialog);
-  el.btnOpenArchive.addEventListener('click', openBankBrowser);
+  groupFileIO.bind();
+  archiveBrowser.bind();
 
   // Store To… Dialog
   el.storeBankSelect.addEventListener('change', () => {
@@ -2487,49 +1982,6 @@ function bindEvents() {
     requestSingleFetch(slot);
   });
 
-  // Archive / Borrow Dialog
-  el.btnCloseBrowser.addEventListener('click', () => el.bankBrowserDialog.close());
-  el.btnBrowserOpenFile.addEventListener('click', () => el.fileBrowserRef.click());
-  el.fileBrowserRef.addEventListener('change', () => {
-    const f = el.fileBrowserRef.files?.[0];
-    el.fileBrowserRef.value = '';
-    if (f) openReferenceFileIntoBrowser(f);
-  });
-  el.btnBrowserLoadWhole.addEventListener('click', async () => {
-    const all = getAllBrowserBanks();
-    const sel = all.find((b) => b.id === state.selectedBrowserBankId);
-    if (!sel) return;
-    el.bankBrowserDialog.close();
-    if (!(await confirmDiscardOrStore(`load group "${sel.name}"`))) return;
-
-    state.workingBank = parseBankJson(serializeBankJson(sel));
-    saveWorkingBank(state.workingBank);
-    populateBrowserDestOptions();
-    state.activeFileHandle = null;
-    state.activeFileName = '';
-    state.fileDirty = true;
-    updateBankFileStatus();
-    const addr0 = slotToHardwareAddress(state.workingBank.groupId, 0);
-    const s0 = state.workingBank.slots[0];
-    loadIntoScratch(
-      s0.patch,
-      { kind: 'ram', slot: addr0.fullSlot, label: `RAM ${addr0.code} · ${s0.name || `Patch ${addr0.code}`}` },
-      { sendToSynth: true, statusMsg: `Loaded group "${state.workingBank.name}"` }
-    );
-  });
-  el.btnBrowserDelete.addEventListener('click', () => {
-    if (!state.selectedBrowserBankId) return;
-    state.archives = deleteArchiveBank(state.selectedBrowserBankId);
-    state.selectedBrowserBankId = null;
-    renderBankBrowser();
-    renderBankSidebar();
-    setActionStatus('Deleted group from local archive');
-  });
-
-  // Stash Dialog
-  el.btnStashCancel.addEventListener('click', () => el.stashDialog.close());
-  el.stashForm.addEventListener('submit', performStashAndNew);
-
   // SysEx Inspector
   el.btnCopySysex.addEventListener('click', async () => {
     try {
@@ -2543,21 +1995,13 @@ function bindEvents() {
   el.btnClearLog.addEventListener('click', () => {
     el.midiLog.innerHTML = '';
   });
-
-  // Keyboard shortcuts (Cmd/Ctrl+S to Save Bank)
-  window.addEventListener('keydown', (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-      e.preventDefault();
-      saveWorkingBankToDisk(false);
-    }
-  });
 }
 
 // ==================== BOOTSTRAP ====================
 async function boot() {
   if (!window.name) window.name = 'webmidi-editor-pro800';
   populateStaticSelects();
-  buildParameterControls();
+  paramControls.build();
 
   promptUnsaved = createUnsavedDialog(el.unsavedDialog);
 
@@ -2632,22 +2076,16 @@ async function boot() {
     state.origin = {
       kind: 'ram',
       slot: addr0.fullSlot,
-      label: `RAM ${addr0.code} · ${s0.name || `Patch ${addr0.code}`}`,
+      label: `${addr0.code} · ${s0.name || `Patch ${addr0.code}`}`,
     };
     state.scratchDirty = false;
   }
 
-  const rememberedHandle = await loadRememberedFileHandle();
-  if (rememberedHandle) {
-    state.activeFileHandle = rememberedHandle;
-    state.activeFileName = rememberedHandle.name;
-  }
-
-  updateBankFileStatus();
+  await groupFileIO.restoreHandle();
   refreshAllControls();
   renderBankSidebar();
   bindEvents();
-  initWebMidi();
+  midiHost.init();
 }
 
 boot();

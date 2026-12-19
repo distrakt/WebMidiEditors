@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Behringer Pro-800 — Web MIDI Voice &amp; Bank Editor</title>
-  <meta name="description" content="Free browser-based Web MIDI patch editor for the Behringer Pro-800 (FW 1.4.4+) analog synthesizer. Prophet-600 style core controls, hidden-menu Deep Dive, live hardware knob sync, 20-slot RAM groups, and .syx import/export." />
+  <meta name="description" content="Free browser-based Web MIDI patch editor for the Behringer Pro-800 (FW 1.4.4+) analog synthesizer. Prophet-600 style core controls, hidden-menu Deep Dive, live hardware knob sync, 20-slot patch groups, and .syx import/export." />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -62,12 +62,12 @@
 
         <div class="led-display" aria-live="polite">
           <span class="led-digits" id="led-preset-num">A00</span>
-          <span class="led-badge ram" id="led-preset-type">RAM</span>
+          <span class="led-badge ram" id="led-preset-type">USR</span>
         </div>
 
         <div class="origin-pill" title="Where the current scratch buffer was loaded from (live auditioning uses reserved slot D99; user slots only change when you Store)">
           <span class="origin-prefix">From</span>
-          <span class="origin-label" id="origin-label">RAM A00 · Init 1-Osc Saw</span>
+          <span class="origin-label" id="origin-label">A00 · Init 1-Osc Saw</span>
           <span class="origin-dirty hidden" id="origin-dirty">&#9679; Edited</span>
         </div>
 
@@ -79,7 +79,7 @@
             class="patch-name-input"
             maxlength="40"
             placeholder="Untitled"
-            title="Patch name (up to 40 chars in bank JSON; first 16 ASCII chars stored in Pro-800 FW 1.4.4+ hardware RAM)"
+            title="Patch name (up to 40 chars in group JSON; first 16 ASCII chars stored in Pro-800 FW 1.4.4+ hardware)"
           />
         </div>
 
@@ -93,12 +93,12 @@
           Resend
         </button>
 
-        <button id="btn-store-origin" class="btn btn-primary" title="Store scratch buffer back to its source RAM slot on Pro-800 and in the bank">
+        <button id="btn-store-origin" class="btn btn-primary" title="Store scratch buffer back to its source slot on Pro-800 and in the group">
           <span class="btn-led"></span>
           <span id="store-origin-label">Store to A00</span>
         </button>
 
-        <button id="btn-store-to" class="btn btn-secondary" title="Choose any writable RAM slot (A00–D98; D99 reserved for Scratch)">
+        <button id="btn-store-to" class="btn btn-secondary" title="Choose any writable user slot (A00–D98; D99 reserved for Scratch)">
           Store To…
         </button>
       </div>
@@ -178,8 +178,8 @@
             aria-label="Working patch group name"
           />
           <div class="bank-range-row">
-            <label for="ram-group-select">RAM Range</label>
-            <select id="ram-group-select" title="Switch to a Pro-800 RAM range (A00–D98) and fetch its patches"></select>
+            <label for="ram-group-select">Range</label>
+            <select id="ram-group-select" title="Switch to a Pro-800 range (A00–D98) and fetch its patches"></select>
           </div>
           <div class="bank-file-row">
             <span class="bank-file-pill" id="bank-file-status" title="Disk file linked to this working patch group">
@@ -194,10 +194,10 @@
         </div>
 
         <div class="bank-hw-actions">
-          <button id="btn-send-bank" class="btn btn-bank-send" title="Store all slots to the current RAM range on Pro-800 (Option-click to Store Group To… a different range)">
+          <button id="btn-send-bank" class="btn btn-bank-send" title="Store all slots to the current range on Pro-800 (Option-click to Store Group To… a different range)">
             Store Group
           </button>
-          <button id="btn-fetch-bank" class="btn btn-secondary" title="Re-fetch all slots in the current RAM range from Pro-800">
+          <button id="btn-fetch-bank" class="btn btn-secondary" title="Re-fetch all slots in the current range from Pro-800">
             Fetch Group
           </button>
         </div>
@@ -207,7 +207,7 @@
           <span class="bank-progress-text" id="bank-progress-text">Syncing…</span>
         </div>
 
-        <div class="bank-slot-list" id="bank-slot-list" role="listbox" aria-label="Working RAM Slots"></div>
+        <div class="bank-slot-list" id="bank-slot-list" role="listbox" aria-label="Working Slots"></div>
 
         <div class="bank-slot-tools">
           <button id="btn-copy-slot" class="btn btn-mini" title="Copy current scratch patch">Copy</button>
@@ -429,13 +429,13 @@
     </details>
   </div>
 
-  <!-- ================= STORE TO RAM DIALOG ================= -->
+  <!-- ================= STORE TO USER SLOT DIALOG ================= -->
   <dialog id="store-dialog" class="modal-dialog modal-compact">
     <form method="dialog" class="modal-shell" id="store-form">
       <div class="modal-header">
         <div>
-          <h2>Store Patch to Pro-800 RAM</h2>
-          <p class="modal-subtitle">Writes to Pro-800 user RAM (A00–D98) and updates the sidebar if inside your active group.</p>
+          <h2>Store Patch to Pro-800</h2>
+          <p class="modal-subtitle">Writes to Pro-800 user slots (A00–D98) and updates the sidebar if inside your active group.</p>
         </div>
       </div>
       <div class="stash-body">
@@ -458,7 +458,7 @@
           <label for="store-name-input">Patch Name</label>
           <input type="text" id="store-name-input" class="text-input" maxlength="40" placeholder="Untitled" />
         </div>
-        <p class="dialog-hint">Requires Pro-800 <strong>Firmware 1.4.4+</strong>. Up to 16 ASCII characters are stored in hardware RAM (full 40-char name is kept in your bank JSON). Slot <strong>D99</strong> is reserved for live Scratchpad.</p>
+        <p class="dialog-hint">Requires Pro-800 <strong>Firmware 1.4.4+</strong>. Up to 16 ASCII characters are stored on hardware (full 40-char name is kept in your group JSON). Slot <strong>D99</strong> is reserved for live Scratchpad.</p>
       </div>
       <div class="modal-footer">
         <button type="button" id="btn-store-cancel" class="btn btn-subtle">Cancel</button>
@@ -473,12 +473,12 @@
       <div class="modal-header">
         <div>
           <h2>Store Patch Group To…</h2>
-          <p class="modal-subtitle">Write all slots in this patch group to any Pro-800 user RAM range (A00–D98).</p>
+          <p class="modal-subtitle">Write all slots in this patch group to any Pro-800 user range (A00–D98).</p>
         </div>
       </div>
       <div class="stash-body">
         <div class="control-group">
-          <label for="store-group-range-select">Destination RAM Range</label>
+          <label for="store-group-range-select">Destination Range</label>
           <select id="store-group-range-select"></select>
         </div>
         <p class="dialog-hint">Overwrites the chosen range on Pro-800 (empty slots are stored as <code>/empty</code>). Slot <strong>D99</strong> remains reserved for live Scratchpad.</p>

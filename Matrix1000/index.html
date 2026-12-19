@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Oberheim Matrix-1000 — Web MIDI Voice &amp; Bank Editor</title>
-  <meta name="description" content="Free browser-based Web MIDI patch editor for the Oberheim Matrix-1000 synthesizer. Fast high-fun core controls, full 10-bus Mod Matrix deep dive, live SysEx editing, 20-slot RAM bank groups, and .syx import/export." />
+  <meta name="description" content="Free browser-based Web MIDI patch editor for the Oberheim Matrix-1000 synthesizer. Fast high-fun core controls, full 10-bus Mod Matrix deep dive, live SysEx editing, 20-slot patch groups, and .syx import/export." />
   <link rel="stylesheet" href="../common/styles.css" />
 </head>
 <body>
@@ -62,12 +62,12 @@
 
         <div class="led-display" aria-live="polite">
           <span class="led-digits" id="led-preset-num">000</span>
-          <span class="led-badge ram" id="led-preset-type">RAM</span>
+          <span class="led-badge ram" id="led-preset-type">USR</span>
         </div>
 
         <div class="origin-pill" title="Where the current scratch buffer was loaded from (edits stay in scratch until you Store)">
           <span class="origin-prefix">From</span>
-          <span class="origin-label" id="origin-label">RAM #000 · INIT SAW</span>
+          <span class="origin-label" id="origin-label">#000 · INIT SAW</span>
           <span class="origin-dirty hidden" id="origin-dirty">&#9679; Edited</span>
         </div>
 
@@ -79,7 +79,7 @@
             class="patch-name-input"
             maxlength="40"
             placeholder="Untitled"
-            title="Patch name (saved in your bank file; Matrix-1000 hardware RAM does not retain patch names)"
+            title="Patch name (saved in your group file; Matrix-1000 hardware does not retain patch names)"
           />
         </div>
 
@@ -93,12 +93,12 @@
           Resend
         </button>
 
-        <button id="btn-store-origin" class="btn btn-primary" title="Store scratch buffer back to its source RAM slot on Matrix-1000 and in the bank">
+        <button id="btn-store-origin" class="btn btn-primary" title="Store scratch buffer back to its source slot on Matrix-1000 and in the group">
           <span class="btn-led"></span>
           <span id="store-origin-label">Store to #000</span>
         </button>
 
-        <button id="btn-store-to" class="btn btn-secondary" title="Choose any writable RAM slot (000–199) to store this patch into">
+        <button id="btn-store-to" class="btn btn-secondary" title="Choose any writable user slot (000–199) to store this patch into">
           Store To…
         </button>
       </div>
@@ -173,8 +173,8 @@
             aria-label="Working patch group name"
           />
           <div class="bank-range-row">
-            <label for="ram-group-select">RAM Range</label>
-            <select id="ram-group-select" title="Switch to a Matrix-1000 RAM range (000–199) and fetch its patches"></select>
+            <label for="ram-group-select">Range</label>
+            <select id="ram-group-select" title="Switch to a Matrix-1000 user range (000–199) and fetch its patches"></select>
           </div>
           <div class="bank-file-row">
             <span class="bank-file-pill" id="bank-file-status" title="Disk file linked to this working patch group">
@@ -184,10 +184,10 @@
         </div>
 
         <div class="bank-hw-actions">
-          <button id="btn-send-bank" class="btn btn-bank-send" title="Store all 20 slots to the current RAM range on Matrix-1000 (Option-click to Store Group To… a different range; Memory Protect must be OFF)">
+          <button id="btn-send-bank" class="btn btn-bank-send" title="Store all 20 slots to the current range on Matrix-1000 (Option-click to Store Group To… a different range; Memory Protect must be OFF)">
             Store Group
           </button>
-          <button id="btn-fetch-bank" class="btn btn-secondary" title="Re-fetch all 20 slots in the current RAM range from Matrix-1000">
+          <button id="btn-fetch-bank" class="btn btn-secondary" title="Re-fetch all 20 slots in the current range from Matrix-1000">
             Fetch Group
           </button>
         </div>
@@ -197,7 +197,7 @@
           <span class="bank-progress-text" id="bank-progress-text">Syncing…</span>
         </div>
 
-        <div class="bank-slot-list" id="bank-slot-list" role="listbox" aria-label="20 Working RAM Slots"></div>
+        <div class="bank-slot-list" id="bank-slot-list" role="listbox" aria-label="20 Working Slots"></div>
 
         <div class="bank-slot-tools">
           <button id="btn-copy-slot" class="btn btn-mini" title="Copy current scratch patch">Copy</button>
@@ -436,19 +436,19 @@
     </details>
   </div>
 
-  <!-- ================= STORE TO RAM DIALOG ================= -->
+  <!-- ================= STORE TO USER SLOT DIALOG ================= -->
   <dialog id="store-dialog" class="modal-dialog modal-compact">
     <form method="dialog" class="modal-shell" id="store-form">
       <div class="modal-header">
         <div>
-          <h2>Store Patch to Matrix-1000 RAM</h2>
-          <p class="modal-subtitle">Writes to Matrix-1000 RAM (000–199) and updates the sidebar if inside your active 20-slot group.</p>
+          <h2>Store Patch to Matrix-1000</h2>
+          <p class="modal-subtitle">Writes to Matrix-1000 user slots (000–199) and updates the sidebar if inside your active 20-slot group.</p>
         </div>
       </div>
       <div class="stash-body">
         <div class="dialog-row-2">
           <div class="control-group">
-            <label for="store-bank-select">RAM Bank (0–1)</label>
+            <label for="store-bank-select">User Bank (0–1)</label>
             <select id="store-bank-select">
               <option value="0">Bank 0 (000–099)</option>
               <option value="1">Bank 1 (100–199)</option>
@@ -463,7 +463,7 @@
           <label for="store-name-input">Patch Name</label>
           <input type="text" id="store-name-input" class="text-input" maxlength="40" placeholder="Untitled" />
         </div>
-        <p class="dialog-hint">Matrix-1000 hardware does not retain patch names in RAM — names are kept in your bank file. Ensure <strong>Memory Protect (Ext. Funct. #6)</strong> is OFF to store to hardware.</p>
+        <p class="dialog-hint">Matrix-1000 hardware does not retain patch names — names are kept in your group file. Ensure <strong>Memory Protect (Ext. Funct. #6)</strong> is OFF to store to hardware.</p>
       </div>
       <div class="modal-footer">
         <button type="button" id="btn-store-cancel" class="btn btn-subtle">Cancel</button>
@@ -478,12 +478,12 @@
       <div class="modal-header">
         <div>
           <h2>Store Patch Group To…</h2>
-          <p class="modal-subtitle">Write all 20 slots in this patch group to any Matrix-1000 RAM range (000–199).</p>
+          <p class="modal-subtitle">Write all 20 slots in this patch group to any Matrix-1000 user range (000–199).</p>
         </div>
       </div>
       <div class="stash-body">
         <div class="control-group">
-          <label for="store-group-range-select">Destination RAM Range</label>
+          <label for="store-group-range-select">Destination Range</label>
           <select id="store-group-range-select"></select>
         </div>
         <p class="dialog-hint">Overwrites the chosen 20-slot range on Matrix-1000. Ensure <strong>Memory Protect (Ext. Funct. #6)</strong> is OFF.</p>
@@ -501,7 +501,7 @@
       <div class="modal-header">
         <div>
           <h2>Fetch from Matrix-1000</h2>
-          <p class="modal-subtitle">Read any ROM/RAM patch (000–999) or the live Edit Buffer into Scratch.</p>
+          <p class="modal-subtitle">Read any preset (000–999) or the live Edit Buffer into Scratch.</p>
         </div>
         <button type="button" id="btn-fetch-close" class="btn btn-subtle">Close</button>
       </div>

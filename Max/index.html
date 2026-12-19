@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Sequential Circuits MAX — Web MIDI Voice &amp; Bank Editor</title>
-  <meta name="description" content="Free browser-based Web MIDI voice editor for the Sequential Circuits MAX synthesizer. Live editing via MIDI CC and SysEx, 19-slot RAM bank manager (80-98, #99 reserved scratchpad), and .syx import/export." />
+  <meta name="description" content="Free browser-based Web MIDI voice editor for the Sequential Circuits MAX synthesizer. Live editing via MIDI CC and SysEx, 19-slot user patch group manager (80-98, #99 reserved scratchpad), and .syx import/export." />
   <link rel="stylesheet" href="../common/styles.css" />
 </head>
 <body>
@@ -62,12 +62,12 @@
 
         <div class="led-display" aria-live="polite">
           <span class="led-digits" id="led-preset-num">80</span>
-          <span class="led-badge ram" id="led-preset-type">RAM</span>
+          <span class="led-badge ram" id="led-preset-type">USR</span>
         </div>
 
         <div class="origin-pill" title="Where the current scratch buffer was loaded from (edits stay in scratch until you Store)">
           <span class="origin-prefix">From</span>
-          <span class="origin-label" id="origin-label">RAM #80 · Init Saw</span>
+          <span class="origin-label" id="origin-label">#80 · Init Saw</span>
           <span class="origin-dirty hidden" id="origin-dirty">&#9679; Edited</span>
         </div>
 
@@ -89,16 +89,16 @@
       </div>
 
       <div class="toolbar-right">
-        <button id="btn-resend" class="btn btn-subtle" title="Re-send the entire scratch buffer to MAX live scratchpad (reserved RAM slot #99)">
+        <button id="btn-resend" class="btn btn-subtle" title="Re-send the entire scratch buffer to MAX live scratchpad (reserved slot #99)">
           Resend
         </button>
 
-        <button id="btn-store-origin" class="btn btn-primary" title="Store scratch buffer back to its source RAM slot on MAX and in the bank">
+        <button id="btn-store-origin" class="btn btn-primary" title="Store scratch buffer back to its source slot on MAX and in the group">
           <span class="btn-led"></span>
           <span id="store-origin-label">Store to #80</span>
         </button>
 
-        <button id="btn-store-to" class="btn btn-secondary" title="Choose a writable RAM slot (80–98) to store this patch into">
+        <button id="btn-store-to" class="btn btn-secondary" title="Choose a writable user slot (80–98) to store this patch into">
           Store To…
         </button>
       </div>
@@ -180,10 +180,10 @@
         </div>
 
         <div class="bank-hw-actions">
-          <button id="btn-send-bank" class="btn btn-bank-send" title="Store all 19 user RAM slots (80–98) to MAX via SysEx">
+          <button id="btn-send-bank" class="btn btn-bank-send" title="Store all 19 user slots (80–98) to MAX via SysEx">
             Store Group
           </button>
-          <button id="btn-fetch-bank" class="btn btn-secondary" title="Fetch RAM slots 80–98 from MAX over MIDI In">
+          <button id="btn-fetch-bank" class="btn btn-secondary" title="Fetch user slots 80–98 from MAX over MIDI In">
             Fetch Group
           </button>
         </div>
@@ -193,7 +193,7 @@
           <span class="bank-progress-text" id="bank-progress-text">Syncing…</span>
         </div>
 
-        <div class="bank-slot-list" id="bank-slot-list" role="listbox" aria-label="RAM Slots 80 to 98"></div>
+        <div class="bank-slot-list" id="bank-slot-list" role="listbox" aria-label="User Slots 80 to 98"></div>
 
         <div class="bank-reserved-note" title="MAX has no direct SysEx-to-Scratchpad command, so slot #99 is reserved for live auditioning. Also note MAX RAM clears on power-off.">
           Slot #99 reserved for live Scratchpad &middot; MAX RAM (80–99) clears on power-off — Save your group to disk.
@@ -351,18 +351,18 @@
     </details>
   </div>
 
-  <!-- ================= STORE TO RAM DIALOG ================= -->
+  <!-- ================= STORE TO USER SLOT DIALOG ================= -->
   <dialog id="store-dialog" class="modal-dialog modal-compact">
     <form method="dialog" class="modal-shell" id="store-form">
       <div class="modal-header">
         <div>
-          <h2>Store Patch to MAX RAM</h2>
-          <p class="modal-subtitle">Saves to your sidebar bank and sends a 37-byte SysEx dump to MAX RAM (80–98).</p>
+          <h2>Store Patch to MAX</h2>
+          <p class="modal-subtitle">Saves to your sidebar group and sends a 37-byte SysEx dump to MAX user slots (80–98).</p>
         </div>
       </div>
       <div class="stash-body">
         <div class="control-group">
-          <label for="store-slot-select">Destination RAM Slot (80–98)</label>
+          <label for="store-slot-select">Destination Slot (80–98)</label>
           <select id="store-slot-select"></select>
         </div>
         <div class="control-group">
@@ -384,7 +384,7 @@
       <div class="modal-header">
         <div>
           <h2>Fetch Preset from MAX</h2>
-          <p class="modal-subtitle">Read any ROM (00–79) or RAM (80–99) sound from MAX MIDI OUT into Scratch.</p>
+          <p class="modal-subtitle">Read any ROM (00–79) or User (80–99) sound from MAX MIDI OUT into Scratch.</p>
         </div>
         <button type="button" id="btn-fetch-close" class="btn btn-subtle">Close</button>
       </div>

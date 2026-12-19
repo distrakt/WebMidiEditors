@@ -52,6 +52,10 @@ import {
 import { createKeyboardController } from '../common/kbd-play.js';
 import { renderEnvelopeSvg, createMidiLogger } from '../common/ui-helpers.js';
 import { createUnsavedDialog } from '../common/dialogs.js';
+import { createWebMidiHost } from '../common/webmidi-host.js';
+import { createParamControls } from '../common/param-controls.js';
+import { createArchiveBrowser } from '../common/archive-browser.js';
+import { createGroupFileIO } from '../common/group-file-io.js';
 
 // ==================== APPLICATION STATE ====================
 const STORAGE_KEY = 'oberheim-m1000-editor-prefs-v1';
@@ -74,15 +78,13 @@ const state = {
   // Disconnected Scratch Buffer (never overwrites stored slots until Store)
   patch: createInitPatch('saw'),
   cleanPatch: createInitPatch('saw'),
-  origin: { kind: 'ram', bank: 0, patchNum: 0, label: 'RAM #000 · INIT SAW' },
+  origin: { kind: 'ram', bank: 0, patchNum: 0, label: '#000 · INIT SAW' },
   scratchDirty: false,
   comparingOriginal: false,
 
   // 20-slot RAM group bank state
   workingBank: null,
   archives: [],
-  sessionRefBanks: [],
-  selectedBrowserBankId: null,
   activeFileHandle: null,
   activeFileName: '',
   fileDirty: false,
@@ -90,8 +92,6 @@ const state = {
   pendingStoreResolve: null,
 };
 
-const controlUpdaters = new Map();
-const stashedParamEdits = new Map(); // byteIdx -> user's edited value (for grey-green reclaim)
 const modUpdaters = [];
 let kbdController = null;
 let promptUnsaved = null;
@@ -265,21 +265,32 @@ function setActionStatus(text, tone = '') {
   el.actionStatus.className = `toast-slot ${tone}`.trim();
 }
 
-function setMidiStatus(text, level = 'warn') {
-  el.midiStatus.className = `status-pill status-${level}`;
-  el.midiStatus.querySelector('.status-text').textContent = text;
-}
-
-function showBanner(html) {
-  el.midiBanner.innerHTML = html;
-  el.midiBanner.classList.remove('hidden');
-}
-
-function hideBanner() {
-  el.midiBanner.classList.add('hidden');
-}
-
 const logMidi = createMidiLogger(el.midiLog, { maxEntries: 150, compactLongThreshold: 16 });
+
+const midiHost = createWebMidiHost({
+  synthName: 'Oberheim Matrix-1000',
+  elements: {
+    midiIn: el.midiIn,
+    midiOut: el.midiOut,
+    btnRefreshMidi: el.btnRefreshMidi,
+    midiStatus: el.midiStatus,
+    midiBanner: el.midiBanner,
+  },
+  getSavedPortNames: () => {
+    const p = loadPrefs();
+    return { inName: p.midiInName, outName: p.midiOutName };
+  },
+  onMidiMessage: handleMidiMessage,
+  onConnectionChange: ({ midiAccess, midiIn, midiOut, outChanged, userInitiated }) => {
+    state.midiAccess = midiAccess;
+    state.midiIn = midiIn;
+    state.midiOut = midiOut;
+    if (outChanged) editThrottle.clear();
+    if (userInitiated) savePrefs();
+  },
+  logMidi,
+  setActionStatus,
+});
 
 function formatPatch3(bank, num) {
   return String(bank * 100 + num).padStart(3, '0');
@@ -325,7 +336,7 @@ function populateStaticSelects() {
   for (let b = 0; b <= 9; b++) {
     const opt = document.createElement('option');
     opt.value = String(b);
-    opt.textContent = b <= 1 ? `Bank ${b} (RAM ${b}00–${b}99)` : `Bank ${b} (ROM ${b}00–${b}99)`;
+    opt.textContent = b <= 1 ? `Bank ${b} (User ${b}00–${b}99)` : `Bank ${b} (ROM ${b}00–${b}99)`;
     el.fetchBankSelect.appendChild(opt);
   }
 
@@ -368,238 +379,20 @@ function formatParamValue(p, val) {
   return String(val).padStart(2, '0');
 }
 
-function updateParamBadge(p, badgeEl, displayedVal) {
-  if (!badgeEl) return;
-  const cleanVal = state.cleanPatch?.params?.[p.byte];
-  if (state.comparingOriginal) {
-    const edited = state.patch?.params?.[p.byte] !== cleanVal;
-    badgeEl.classList.remove('modified');
-    badgeEl.classList.toggle('reverted', edited);
-    badgeEl.title = edited ? 'Viewing original value (Compare mode)' : '';
-    return;
-  }
-  const isDiff = displayedVal !== cleanVal;
-  const hasStash = !isDiff && stashedParamEdits.has(p.byte);
-  badgeEl.classList.toggle('modified', isDiff);
-  badgeEl.classList.toggle('reverted', hasStash);
-  if (isDiff) {
-    badgeEl.title = `Modified (orig ${formatParamValue(p, cleanVal)}) — click badge to revert`;
-  } else if (hasStash) {
-    badgeEl.title = `At original — click badge to reclaim edit (${formatParamValue(p, stashedParamEdits.get(p.byte))})`;
-  } else {
-    badgeEl.title = '';
-  }
-}
-
-function toggleParamAB(byteIdx) {
-  if (state.comparingOriginal) return;
-  const p = PARAM_BY_BYTE.get(byteIdx);
-  if (!p) return;
-  const cleanVal = state.cleanPatch.params[byteIdx];
-  const curVal = state.patch.params[byteIdx];
-
-  if (curVal !== cleanVal) {
-    stashedParamEdits.set(byteIdx, curVal);
-    onUserParamChange(byteIdx, cleanVal, true, { keepStash: true });
-    setActionStatus(`${p.shortName}: original (${formatParamValue(p, cleanVal)}) — click badge to reclaim`);
-  } else if (stashedParamEdits.has(byteIdx)) {
-    const reclaimed = stashedParamEdits.get(byteIdx);
-    stashedParamEdits.delete(byteIdx);
-    onUserParamChange(byteIdx, reclaimed, true, { keepStash: false });
-    setActionStatus(`${p.shortName}: reclaimed edit (${formatParamValue(p, reclaimed)})`);
-  }
-}
-
-function wireParamBadge(badgeEl, byteIdx) {
-  if (!badgeEl) return;
-  badgeEl.addEventListener('click', (e) => {
-    if (!badgeEl.classList.contains('modified') && !badgeEl.classList.contains('reverted')) return;
-    e.preventDefault();
-    e.stopPropagation();
-    toggleParamAB(byteIdx);
-  });
-}
-
-function buildParameterControls() {
-  const defaultPatch = createInitPatch('saw');
-
-  for (const p of PARAMETERS) {
-    const container = document.querySelector(`[data-section="${p.section}"][data-group="${p.group}"]`);
-    if (!container) continue;
-
-    const numTag = `#${String(p.param).padStart(2, '0')}`;
-
-    if (p.control === 'slider') {
-      const row = document.createElement('div');
-      row.className = 'param-slider-row';
-      row.title = `${numTag} ${p.name}${p.hint ? ' — ' + p.hint : ''} (Double-click to reset)`;
-
-      const labelRow = document.createElement('div');
-      labelRow.className = 'param-label-row';
-
-      const nameSpan = document.createElement('label');
-      nameSpan.className = 'param-name';
-      nameSpan.htmlFor = `param-b${p.byte}`;
-      nameSpan.innerHTML = `<span class="param-num">${numTag}</span><span>${p.shortName}</span>`;
-      const badgeEl = nameSpan.querySelector('.param-num');
-      wireParamBadge(badgeEl, p.byte);
-
-      const valSpan = document.createElement('span');
-      valSpan.className = 'param-value';
-
-      labelRow.append(nameSpan, valSpan);
-
-      const input = document.createElement('input');
-      input.type = 'range';
-      input.className = 'max-slider';
-      input.id = `param-b${p.byte}`;
-      input.min = String(p.min);
-      input.max = String(p.max);
-      input.step = '1';
-
-      const toSlider = (hwVal) => (p.invertSlider ? p.max + p.min - hwVal : hwVal);
-      const fromSlider = (slVal) => (p.invertSlider ? p.max + p.min - slVal : slVal);
-
-      const syncSlider = (val) => {
-        const sl = toSlider(val);
-        input.value = String(sl);
-        const pct = p.max === p.min ? 0 : ((sl - p.min) / (p.max - p.min)) * 100;
-        input.style.setProperty('--pct', `${pct}%`);
-        valSpan.textContent = formatParamValue(p, val);
-        updateParamBadge(p, badgeEl, val);
-      };
-
-      input.addEventListener('input', () => onUserParamChange(p.byte, fromSlider(Number(input.value)), false));
-      input.addEventListener('change', () => onUserParamChange(p.byte, fromSlider(Number(input.value)), true));
-      input.addEventListener('dblclick', () => onUserParamChange(p.byte, defaultPatch.params[p.byte], true));
-
-      row.append(labelRow, input);
-      container.appendChild(row);
-      controlUpdaters.set(p.byte, syncSlider);
-    } else if (p.control === 'toggle') {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'toggle-btn';
-      btn.title = `${numTag} ${p.name}${p.hint ? ' — ' + p.hint : ''}`;
-      btn.innerHTML = `
-        <span class="toggle-left">
-          <span class="param-num">${numTag}</span>
-          <span>${p.shortName}</span>
-        </span>
-        <span class="toggle-led" aria-hidden="true"></span>
-      `;
-      const badgeEl = btn.querySelector('.param-num');
-      wireParamBadge(badgeEl, p.byte);
-      const syncToggle = (val) => {
-        btn.setAttribute('aria-pressed', val ? 'true' : 'false');
-        updateParamBadge(p, badgeEl, val);
-      };
-      btn.addEventListener('click', () => onUserParamChange(p.byte, state.patch.params[p.byte] ? 0 : 1, true));
-      container.appendChild(btn);
-      controlUpdaters.set(p.byte, syncToggle);
-    } else if (p.control === 'bitmask') {
-      const row = document.createElement('div');
-      row.className = 'bitmask-row';
-      row.title = `${numTag} ${p.name}${p.hint ? ' — ' + p.hint : ''}`;
-
-      const lbl = document.createElement('span');
-      lbl.className = 'param-name';
-      lbl.innerHTML = `<span class="param-num">${numTag}</span><span>${p.shortName}</span>`;
-      const badgeEl = lbl.querySelector('.param-num');
-      wireParamBadge(badgeEl, p.byte);
-
-      const btnWrap = document.createElement('div');
-      btnWrap.className = 'bitmask-buttons';
-
-      const buttons = p.options.map((optLabel, bitIdx) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'toggle-btn';
-        b.innerHTML = `<span>${optLabel}</span><span class="toggle-led" aria-hidden="true"></span>`;
-        b.addEventListener('click', () => {
-          const cur = state.patch.params[p.byte] ?? 0;
-          onUserParamChange(p.byte, cur ^ (1 << bitIdx), true);
-        });
-        btnWrap.appendChild(b);
-        return b;
-      });
-
-      const syncBits = (val) => {
-        buttons.forEach((b, bitIdx) => b.setAttribute('aria-pressed', (val & (1 << bitIdx)) ? 'true' : 'false'));
-        updateParamBadge(p, badgeEl, val);
-      };
-
-      row.append(lbl, btnWrap);
-      container.appendChild(row);
-      controlUpdaters.set(p.byte, syncBits);
-    } else if (p.control === 'segmented') {
-      const row = document.createElement('div');
-      row.className = 'param-segmented-row';
-      row.title = `${numTag} ${p.name}${p.hint ? ' — ' + p.hint : ''}`;
-
-      const lbl = document.createElement('span');
-      lbl.className = 'param-name';
-      lbl.innerHTML = `<span class="param-num">${numTag}</span><span>${p.shortName}</span>`;
-      const badgeEl = lbl.querySelector('.param-num');
-      wireParamBadge(badgeEl, p.byte);
-
-      const group = document.createElement('div');
-      group.className = 'segmented-control';
-      group.setAttribute('role', 'group');
-
-      const buttons = p.options.map((optLabel, idx) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'seg-btn';
-        b.textContent = optLabel;
-        b.addEventListener('click', () => onUserParamChange(p.byte, idx, true));
-        group.appendChild(b);
-        return b;
-      });
-
-      const syncSeg = (val) => {
-        buttons.forEach((b, idx) => b.setAttribute('aria-pressed', idx === val ? 'true' : 'false'));
-        updateParamBadge(p, badgeEl, val);
-      };
-
-      row.append(lbl, group);
-      container.appendChild(row);
-      controlUpdaters.set(p.byte, syncSeg);
-    } else if (p.control === 'select') {
-      const row = document.createElement('div');
-      row.className = 'param-select-row';
-      row.title = `${numTag} ${p.name}${p.hint ? ' — ' + p.hint : ''}`;
-
-      const lbl = document.createElement('label');
-      lbl.className = 'param-name';
-      lbl.htmlFor = `param-b${p.byte}`;
-      lbl.innerHTML = `<span class="param-num">${numTag}</span><span>${p.shortName}</span>`;
-      const badgeEl = lbl.querySelector('.param-num');
-      wireParamBadge(badgeEl, p.byte);
-
-      const sel = document.createElement('select');
-      sel.className = 'param-select';
-      sel.id = `param-b${p.byte}`;
-      const startIdx = p.minOptionIndex ?? 0;
-      for (let i = startIdx; i < p.options.length; i++) {
-        const opt = document.createElement('option');
-        opt.value = String(i);
-        opt.textContent = p.options[i];
-        sel.appendChild(opt);
-      }
-
-      const syncSel = (val) => {
-        sel.value = String(val);
-        updateParamBadge(p, badgeEl, val);
-      };
-      sel.addEventListener('change', () => { onUserParamChange(p.byte, Number(sel.value), true); sel.blur(); });
-
-      row.append(lbl, sel);
-      container.appendChild(row);
-      controlUpdaters.set(p.byte, syncSel);
-    }
-  }
-}
+const defaultSawPatch = createInitPatch('saw');
+const paramControls = createParamControls({
+  parameters: PARAMETERS,
+  getId: (p) => p.byte,
+  getDomId: (p) => `param-b${p.byte}`,
+  getBadgeText: (p) => `#${String(p.param).padStart(2, '0')}`,
+  formatValue: formatParamValue,
+  getDefaultValue: (p) => defaultSawPatch.params[p.byte],
+  getValue: (id) => state.patch.params[id],
+  getCleanValue: (id) => state.cleanPatch?.params?.[id],
+  isComparing: () => state.comparingOriginal,
+  onChange: (id, val, { immediate, keepStash }) => onUserParamChange(id, val, immediate, { keepStash }),
+  setActionStatus,
+});
 
 function buildModMatrixControls() {
   el.modMatrixRows.innerHTML = '';
@@ -716,7 +509,7 @@ function updateOriginDisplay() {
   const o = state.origin;
   if (o.kind === 'ram' && typeof o.bank === 'number' && typeof o.patchNum === 'number') {
     el.ledPresetNum.textContent = formatPatch3(o.bank, o.patchNum);
-    el.ledPresetType.textContent = 'RAM';
+    el.ledPresetType.textContent = 'USR';
     el.ledPresetType.className = 'led-badge ram';
   } else if (o.kind === 'rom' && typeof o.bank === 'number' && typeof o.patchNum === 'number') {
     el.ledPresetNum.textContent = formatPatch3(o.bank, o.patchNum);
@@ -759,10 +552,7 @@ function updateModCountBadge() {
 
 function syncAllControlsFromPatch() {
   const activePatch = displayedPatch();
-  for (const p of PARAMETERS) {
-    const fn = controlUpdaters.get(p.byte);
-    if (fn) fn(activePatch.params[p.byte]);
-  }
+  paramControls.syncAll();
   activePatch.mods.forEach((m, i) => {
     if (modUpdaters[i]) modUpdaters[i](m);
   });
@@ -773,7 +563,7 @@ function syncAllControlsFromPatch() {
 
 function loadIntoScratch(patchObj, origin, { sendToSynth = true } = {}) {
   state.comparingOriginal = false;
-  stashedParamEdits.clear();
+  paramControls.clearStash();
   state.patch = clonePatch(patchObj);
   state.cleanPatch = clonePatch(patchObj);
   state.origin = { ...origin };
@@ -796,15 +586,14 @@ function markScratchChanged() {
 
 function onUserParamChange(byteIdx, rawVal, isFinal, { keepStash = false } = {}) {
   if (state.comparingOriginal) return;
-  if (!keepStash) stashedParamEdits.delete(byteIdx);
+  if (!keepStash) paramControls.deleteStash(byteIdx);
   const def = PARAM_BY_BYTE.get(byteIdx);
   if (!def) return;
   const val = clampParam(def, rawVal);
   const changed = state.patch.params[byteIdx] !== val;
   state.patch.params[byteIdx] = val;
 
-  const fn = controlUpdaters.get(byteIdx);
-  if (fn) fn(val);
+  paramControls.syncOne(byteIdx, val);
   updateAllEnvelopes();
   updateSysExPreview();
 
@@ -944,7 +733,7 @@ async function storeScratchToRam(targetBank, targetNum, hwName = null) {
     sendRawMidi(encodeSetBank(targetBank), `Set Bank ${targetBank}`);
     await new Promise((r) => setTimeout(r, 40));
     const sysex = encodePatchSysEx(state.patch, { opcode: OPCODE_SINGLE_PATCH, patchNum: targetNum });
-    if (sendRawMidi(sysex, `Store Patch -> RAM #${fullStr} "${state.patch.name || 'UNTITLED'}"`)) {
+    if (sendRawMidi(sysex, `Store Patch -> #${fullStr} "${state.patch.name || 'UNTITLED'}"`)) {
       sentHw = true;
       await new Promise((r) => setTimeout(r, 50));
       sendRawMidi(encodeProgramChange(state.channel, targetNum), `Program Change -> #${fullStr}`);
@@ -962,9 +751,9 @@ async function storeScratchToRam(targetBank, targetNum, hwName = null) {
     markBankModified(true);
   }
 
-  const label = state.patch.name ? `RAM #${fullStr} · ${state.patch.name}` : `RAM #${fullStr}`;
+  const label = state.patch.name ? `#${fullStr} · ${state.patch.name}` : `#${fullStr}`;
   state.comparingOriginal = false;
-  stashedParamEdits.clear();
+  paramControls.clearStash();
   state.origin = { kind: 'ram', bank: targetBank, patchNum: targetNum, label };
   state.cleanPatch = clonePatch(state.patch);
   state.scratchDirty = false;
@@ -976,7 +765,7 @@ async function storeScratchToRam(targetBank, targetNum, hwName = null) {
 
   setActionStatus(
     sentHw
-      ? `Stored "${state.patch.name || '#' + fullStr}" to RAM #${fullStr}${idx >= 0 ? ' & bank' : ''}`
+      ? `Stored "${state.patch.name || '#' + fullStr}" to #${fullStr}${idx >= 0 ? ' & group' : ''}`
       : `Stored "${state.patch.name || '#' + fullStr}" locally${idx >= 0 ? ' in bank' : ''} (offline)`,
     'ok'
   );
@@ -1063,7 +852,7 @@ function handleMidiMessage(event) {
       const origin = decoded.isEditBuffer
         ? { kind: 'editbuf', bank: null, patchNum: null, label: `Edit Buffer${resolvedName ? ' · ' + resolvedName : ''}` }
         : bank <= 1
-        ? { kind: 'ram', bank, patchNum: decoded.patchNum, label: `RAM #${fullStr}${resolvedName ? ' · ' + resolvedName : ''}` }
+        ? { kind: 'ram', bank, patchNum: decoded.patchNum, label: `#${fullStr}${resolvedName ? ' · ' + resolvedName : ''}` }
         : { kind: 'rom', bank, patchNum: decoded.patchNum, label: `ROM #${fullStr}${resolvedName ? ' · ' + resolvedName : ''}` };
 
       loadIntoScratch(decoded.patch, origin, { sendToSynth: !decoded.isEditBuffer });
@@ -1078,109 +867,6 @@ function handleMidiMessage(event) {
     const p = data[1] & 0x7F;
     const ch = (data[0] & 0x0F) + 1;
     logMidi('rx', `Program Change Ch ${ch} -> ${String(p).padStart(2, '0')}`, data);
-  }
-}
-
-// ==================== WEB MIDI SETUP ====================
-function populateMidiPorts() {
-  const access = state.midiAccess;
-  if (!access) return;
-
-  const prefs = loadPrefs();
-  const prevInId = state.midiIn?.id || '';
-  const prevOutId = state.midiOut?.id || '';
-
-  const inputs = Array.from(access.inputs.values());
-  const outputs = Array.from(access.outputs.values());
-
-  el.midiIn.innerHTML = '<option value="">— No MIDI In —</option>';
-  for (const input of inputs) {
-    const opt = document.createElement('option');
-    opt.value = input.id;
-    opt.textContent = input.name || `MIDI Input (${input.id})`;
-    el.midiIn.appendChild(opt);
-  }
-
-  el.midiOut.innerHTML = '<option value="">— No MIDI Out —</option>';
-  for (const output of outputs) {
-    const opt = document.createElement('option');
-    opt.value = output.id;
-    opt.textContent = output.name || `MIDI Output (${output.id})`;
-    el.midiOut.appendChild(opt);
-  }
-
-  const matchIn =
-    inputs.find((p) => p.id === prevInId) ||
-    inputs.find((p) => prefs.midiInName && p.name === prefs.midiInName) ||
-    null;
-  const matchOut =
-    outputs.find((p) => p.id === prevOutId) ||
-    outputs.find((p) => prefs.midiOutName && p.name === prefs.midiOutName) ||
-    null;
-
-  selectMidiIn(matchIn?.id || '', false);
-  selectMidiOut(matchOut?.id || '', false);
-}
-
-function selectMidiIn(id, shouldSave = true) {
-  if (state.midiIn) state.midiIn.onmidimessage = null;
-  state.midiIn = id && state.midiAccess ? state.midiAccess.inputs.get(id) || null : null;
-  el.midiIn.value = state.midiIn ? state.midiIn.id : '';
-  if (state.midiIn) {
-    state.midiIn.onmidimessage = handleMidiMessage;
-    logMidi('info', `MIDI In connected: ${state.midiIn.name}`);
-  }
-  updateConnectionPill();
-  if (shouldSave) savePrefs();
-}
-
-function selectMidiOut(id, shouldSave = true) {
-  state.midiOut = id && state.midiAccess ? state.midiAccess.outputs.get(id) || null : null;
-  el.midiOut.value = state.midiOut ? state.midiOut.id : '';
-  editThrottle.clear();
-  if (state.midiOut) {
-    logMidi('info', `MIDI Out connected: ${state.midiOut.name}`);
-  }
-  updateConnectionPill();
-  if (shouldSave) savePrefs();
-}
-
-function updateConnectionPill() {
-  if (!state.midiAccess) return;
-  if (state.midiOut && state.midiIn) {
-    setMidiStatus('MIDI In & Out ready', 'ok');
-  } else if (state.midiOut) {
-    setMidiStatus('MIDI Out ready (no In)', 'ok');
-  } else if (state.midiIn) {
-    setMidiStatus('MIDI In ready (no Out)', 'warn');
-  } else {
-    const ins = state.midiAccess.inputs.size;
-    const outs = state.midiAccess.outputs.size;
-    setMidiStatus(ins + outs ? `Select port (${ins} in / ${outs} out)` : 'No MIDI ports', 'warn');
-  }
-}
-
-async function initWebMIDI() {
-  if (!navigator.requestMIDIAccess) {
-    setMidiStatus('Web MIDI unsupported', 'err');
-    showBanner(
-      '<strong>Web MIDI API not available in this browser.</strong> Open this page in <strong>Chrome, Edge, or Opera</strong> over <code>localhost</code> or HTTPS to connect to your Oberheim Matrix-1000.'
-    );
-    return;
-  }
-
-  try {
-    state.midiAccess = await navigator.requestMIDIAccess({ sysex: true });
-    hideBanner();
-    state.midiAccess.onstatechange = () => populateMidiPorts();
-    populateMidiPorts();
-    logMidi('info', 'Web MIDI initialized with SysEx enabled');
-  } catch (err) {
-    setMidiStatus('MIDI SysEx denied', 'err');
-    showBanner(
-      `<strong>Web MIDI SysEx access was blocked (${err.message}).</strong> Allow MIDI + SysEx permissions and serve over <code>http://localhost</code> or HTTPS.`
-    );
-    logMidi('err', `requestMIDIAccess({ sysex: true }) failed: ${err.message}`);
   }
 }
 
@@ -1279,32 +965,18 @@ async function importSingleOrBankSyx(file) {
 function markBankModified(dirtyOnDisk = true) {
   saveWorkingBank(state.workingBank);
   if (dirtyOnDisk) state.fileDirty = true;
-  updateBankFileStatus();
-}
-
-function updateBankFileStatus() {
-  const pill = el.bankFileStatus;
-  if (state.activeFileName) {
-    pill.textContent = `${state.fileDirty ? '● ' : ''}${state.activeFileName}`;
-    pill.className = `bank-file-pill ${state.fileDirty ? 'dirty' : 'linked'}`;
-    pill.title = state.fileDirty
-      ? `Modified locally — click Save (Cmd/Ctrl+S) to write to ${state.activeFileName}`
-      : `Saved in sync with ${state.activeFileName}`;
-  } else {
-    pill.textContent = state.fileDirty ? '● Local auto-save (unsaved to disk)' : 'Local auto-save';
-    pill.className = `bank-file-pill ${state.fileDirty ? 'dirty' : ''}`;
-  }
+  groupFileIO.updateStatus();
 }
 
 async function selectGroupSlot(slotIdx, { skipConfirm = false, sendToSynth = true } = {}) {
   if (slotIdx < 0 || slotIdx >= GROUP_SIZE) return;
   const addr = slotToHardwareAddress(state.workingBank.groupId, slotIdx);
   const fullStr = formatPatch3(addr.bank, addr.patchNum);
-  if (!skipConfirm && !(await guardUnsavedChanges(`load RAM #${fullStr}`))) return;
+  if (!skipConfirm && !(await guardUnsavedChanges(`load #${fullStr}`))) return;
 
   const slot = state.workingBank.slots[slotIdx];
   const displayName = slot.name || slot.patch.name;
-  const label = displayName ? `RAM #${fullStr} · ${displayName}` : `RAM #${fullStr}`;
+  const label = displayName ? `#${fullStr} · ${displayName}` : `#${fullStr}`;
   const patchToLoad = clonePatch(slot.patch);
   patchToLoad.name = displayName || '';
   loadIntoScratch(
@@ -1344,7 +1016,7 @@ function beginInlineSlotRename(slotIdx, rowEl) {
       const addr = slotToHardwareAddress(state.workingBank.groupId, slotIdx);
       if (isWritableOrigin() && state.origin.bank === addr.bank && state.origin.patchNum === addr.patchNum) {
         const fullStr = formatPatch3(addr.bank, addr.patchNum);
-        state.origin.label = trimmed ? `RAM #${fullStr} · ${trimmed}` : `RAM #${fullStr}`;
+        state.origin.label = trimmed ? `#${fullStr} · ${trimmed}` : `#${fullStr}`;
         if (!state.scratchDirty) {
           state.patch.name = trimmed;
           state.cleanPatch.name = trimmed;
@@ -1385,7 +1057,7 @@ function renderBankSidebar() {
   el.ramGroupSelect.value = String(bank.groupId);
   el.bankSlotCount.textContent = `${countPopulatedSlots(bank)} / ${GROUP_SIZE}`;
   el.archiveCount.textContent = String(state.archives.length);
-  updateBankFileStatus();
+  groupFileIO.updateStatus();
   el.btnPasteSlot.disabled = !state.copiedSlot;
 
   for (let i = 0; i < GROUP_SIZE; i++) {
@@ -1412,7 +1084,7 @@ function renderBankSidebar() {
     row.setAttribute('role', 'option');
     row.setAttribute('aria-selected', isActive ? 'true' : 'false');
     row.draggable = true;
-    row.title = `RAM #${fullStr} — click to load into Scratch, double-click to rename, drag to swap`;
+    row.title = `#${fullStr} — click to load into Scratch, double-click to rename, drag to swap`;
 
     const numEl = document.createElement('span');
     numEl.className = 'slot-num';
@@ -1578,8 +1250,7 @@ async function fetchWholeGroupFromHardware() {
 
     if (fetched > 0) {
       saveWorkingBank(state.workingBank);
-      state.fileDirty = false;
-      updateBankFileStatus();
+      groupFileIO.markClean();
       renderBankSidebar();
       setActionStatus(
         state.bankTransferCancel
@@ -1644,266 +1315,140 @@ function loadBankIntoWorkspace(bank, fileHandle = null, fileName = '') {
   selectGroupSlot(firstPopulated >= 0 ? firstPopulated : 0, { skipConfirm: true, sendToSynth: false });
 }
 
-async function openBankFromFileObject(file, handle = null) {
-  if (!file) return;
-  try {
-    if (/\.syx$/i.test(file.name)) {
-      const patches = decodeMultiSysEx(new Uint8Array(await file.arrayBuffer()));
-      if (patches.length === 0) {
-        setActionStatus('No valid Matrix-1000/6 SysEx patches found in file', 'error');
-        return;
-      }
-      const bank = bankFromSysExPatches(patches, file.name.replace(/\.syx$/i, ''), state.workingBank.groupId);
-      loadBankIntoWorkspace(bank, null, '');
-      setActionStatus(`Loaded ${countPopulatedSlots(bank)} patches from ${file.name}`, 'ok');
-    } else {
-      const bank = parseBankJson(await file.text());
-      loadBankIntoWorkspace(bank, handle, handle ? file.name : '');
-      setActionStatus(`Opened group "${bank.name}" from ${file.name}`, 'ok');
-    }
-  } catch (err) {
-    setActionStatus(`Could not open ${file.name}: ${err.message}`, 'error');
-  }
-}
-
-async function openBankFromDisk() {
-  if (!(await guardUnsavedChanges('open another group'))) return;
-  if (supportsFileSystemAccess()) {
-    try {
-      const { handle, file } = await pickOpenBankFile();
-      await openBankFromFileObject(file, /\.syx$/i.test(file.name) ? null : handle);
-    } catch (err) {
-      if (err.name !== 'AbortError') setActionStatus(`Open failed: ${err.message}`, 'error');
-    }
-  } else {
-    el.fileOpenBank.click();
-  }
-}
-
-async function saveBankToDisk(forceSaveAs = false) {
-  const jsonText = serializeBankJson(state.workingBank);
-  const suggestedName = `${sanitizeFilename(state.workingBank.name)}.m1000bank.json`;
-
-  if (supportsFileSystemAccess()) {
-    try {
-      let handle = forceSaveAs ? null : state.activeFileHandle;
-      if (!handle) handle = await pickSaveBankFile(suggestedName);
-      await writeTextToHandle(handle, jsonText);
-      state.activeFileHandle = handle;
-      state.activeFileName = handle.name;
-      state.fileDirty = false;
-      saveRememberedFileHandle(handle);
-      updateBankFileStatus();
-      setActionStatus(`Saved group to ${handle.name}`, 'ok');
-      return true;
-    } catch (err) {
-      if (err.name === 'AbortError') return false;
-      setActionStatus(`Save failed: ${err.message}`, 'error');
-      return false;
-    }
-  } else {
-    triggerDownload(suggestedName, jsonText, 'application/json');
-    state.fileDirty = false;
-    updateBankFileStatus();
-    setActionStatus(`Downloaded ${suggestedName}`, 'ok');
-    return true;
-  }
-}
-
-function exportWholeGroupSyx() {
-  const bytes = encodeBankSysEx(state.workingBank);
-  const g = getGroupInfo(state.workingBank.groupId);
-  const rangeTag = `${formatPatch3(g.bank, g.start)}-${formatPatch3(g.bank, g.start + 19)}`;
-  const filename = `${sanitizeFilename(state.workingBank.name)}-${rangeTag}.syx`;
-  triggerDownload(filename, bytes, 'application/octet-stream');
-  setActionStatus(`Exported 20-slot SysEx (${bytes.length} bytes) -> ${filename}`, 'ok');
-}
+const groupFileIO = createGroupFileIO({
+  elements: el,
+  state,
+  fileSuffix: '.m1000bank.json',
+  syxInvalidMessage: 'No valid Matrix-1000/6 SysEx patches found in file',
+  getWorkingBank: () => state.workingBank,
+  serializeBankJson,
+  parseBankJson,
+  decodeMultiSysEx,
+  bankFromSysExPatches: (patches, name) => bankFromSysExPatches(patches, name, state.workingBank.groupId),
+  encodeBankSysEx,
+  getSyxExportInfo: (bank, bytes) => {
+    const g = getGroupInfo(bank.groupId);
+    const rangeTag = `${formatPatch3(g.bank, g.start)}-${formatPatch3(g.bank, g.start + 19)}`;
+    const filename = `${sanitizeFilename(bank.name)}-${rangeTag}.syx`;
+    return {
+      filename,
+      statusMessage: `Exported 20-slot SysEx (${bytes.length} bytes) -> ${filename}`,
+    };
+  },
+  saveRememberedFileHandle,
+  loadRememberedFileHandle,
+  guardUnsavedChanges,
+  onBankLoaded: (bank, { isSyx, fileName, handle }) => {
+    loadBankIntoWorkspace(bank, handle, handle ? fileName : '');
+    setActionStatus(
+      isSyx
+        ? `Loaded ${countPopulatedSlots(bank)} patches from ${fileName}`
+        : `Opened group "${bank.name}" from ${fileName}`,
+      'ok'
+    );
+  },
+  setActionStatus,
+});
 
 // ==================== STASH & ARCHIVE / BORROW BROWSER ====================
-async function openStashDialog() {
-  if (!(await guardUnsavedChanges('archive this group'))) return;
-  const today = todayDateString();
-  const cur = (state.workingBank.name || 'Matrix Group').trim();
-  el.stashArchiveName.value = /^\d{4}-\d{2}-\d{2}/.test(cur) ? cur : `${today} ${cur}`;
-  el.stashNextName.value = `${today} Matrix Group`;
-  el.stashDialog.showModal();
-  el.stashArchiveName.focus();
-  el.stashArchiveName.select();
-}
-
-async function confirmStashAndNew(e) {
-  e.preventDefault();
-  const archiveName = el.stashArchiveName.value.trim() || `${todayDateString()} Matrix Bank`;
-  const nextName = el.stashNextName.value.trim() || `${todayDateString()} Matrix Bank`;
-  const shouldDownload = el.chkStashDownload.checked;
-
-  const { snapshot, archives } = addBankToArchive(state.workingBank, archiveName);
-  state.archives = archives;
-  el.stashDialog.close();
-
-  if (shouldDownload) {
-    const jsonText = serializeBankJson(snapshot);
-    const filename = `${sanitizeFilename(archiveName)}.m1000bank.json`;
-    if (supportsFileSystemAccess()) {
-      try {
-        const handle = await pickSaveBankFile(filename);
-        await writeTextToHandle(handle, jsonText);
-      } catch (err) {
-        if (err.name !== 'AbortError') triggerDownload(filename, jsonText, 'application/json');
-      }
-    } else {
-      triggerDownload(filename, jsonText, 'application/json');
-    }
-  }
-
-  loadBankIntoWorkspace(createEmptyBank(nextName, state.workingBank.groupId), null, '');
-  setActionStatus(`Archived "${archiveName}" & started fresh 20-slot group`, 'ok');
-}
-
-function getAllBrowserBanks() {
-  const archived = state.archives.map((b) => ({ ...b, _source: 'archive' }));
-  const external = state.sessionRefBanks.map((b) => ({ ...b, _source: 'file' }));
-  return [...external, ...archived];
-}
-
-function openBankBrowserDialog() {
-  const curIdx = isWritableOrigin() ? findGroupSlotIndex(state.origin.bank, state.origin.patchNum) : 0;
-  el.browserDestSlot.value = String(curIdx >= 0 ? curIdx : 0);
-  const all = getAllBrowserBanks();
-  if (!state.selectedBrowserBankId || !all.some((b) => b.id === state.selectedBrowserBankId)) {
-    state.selectedBrowserBankId = all[0]?.id || null;
-  }
-  renderBankBrowser();
-  el.bankBrowserDialog.showModal();
-}
-
-function renderBankBrowser() {
-  const all = getAllBrowserBanks();
-  el.browserBankList.innerHTML = '';
-
-  if (all.length === 0) {
-    el.browserBankList.innerHTML =
-      '<div class="browser-empty-msg">No archived groups yet.<br/>Use <strong>Archive &amp; New</strong> or <strong>Open File from Disk…</strong>.</div>';
-  } else {
-    for (const b of all) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `browser-bank-item${b.id === state.selectedBrowserBankId ? ' selected' : ''}`;
-      const badge = b._source === 'file' ? 'Disk' : b.created || 'Archived';
-      btn.innerHTML = `<span class="b-name"></span><span class="b-meta"></span>`;
-      btn.querySelector('.b-name').textContent = b.name;
-      btn.querySelector('.b-meta').textContent = `${badge} · ${countPopulatedSlots(b)}/20 patches`;
-      btn.addEventListener('click', () => { state.selectedBrowserBankId = b.id; renderBankBrowser(); });
-      el.browserBankList.appendChild(btn);
-    }
-  }
-
-  const selected = all.find((b) => b.id === state.selectedBrowserBankId) || null;
-  el.browserPatchList.innerHTML = '';
-
-  if (!selected) {
-    el.browserSelectedTitle.textContent = 'Select a group';
-    el.browserSelectedMeta.textContent = '';
-    el.btnBrowserLoadWhole.disabled = true;
-    el.btnBrowserDelete.disabled = true;
-    el.browserPatchList.innerHTML = '<div class="browser-empty-msg">Choose a group on the left, or open any saved file from disk.</div>';
-    return;
-  }
-
-  el.browserSelectedTitle.textContent = selected.name;
-  el.browserSelectedMeta.textContent = `${countPopulatedSlots(selected)}/20 populated`;
-  el.btnBrowserLoadWhole.disabled = false;
-  el.btnBrowserDelete.disabled = selected._source !== 'archive';
-
-  const destIdx = Number(el.browserDestSlot.value) || 0;
-  const destAddr = slotToHardwareAddress(state.workingBank.groupId, destIdx);
-  const destLabel = formatPatch3(destAddr.bank, destAddr.patchNum);
-
-  for (let i = 0; i < GROUP_SIZE; i++) {
-    const slot = selected.slots[i];
-    const row = document.createElement('div');
-    row.className = `browser-patch-row${slot.empty ? ' empty' : ''}`;
-
-    const num = document.createElement('span');
-    num.className = 'slot-num';
-    num.textContent = String(i + 1).padStart(2, '0');
-
-    const name = document.createElement('span');
-    name.className = 'slot-name';
-    name.textContent = slot.name || slot.patch.name || (slot.empty ? '— empty —' : `Slot ${i + 1}`);
-
-    const btnAudition = document.createElement('button');
-    btnAudition.type = 'button';
-    btnAudition.className = 'btn btn-mini';
-    btnAudition.textContent = '♪ Audition';
-    btnAudition.title = 'Send directly to Matrix-1000 Edit Buffer (0DH) without modifying RAM or your working bank';
-    btnAudition.addEventListener('click', () => {
-      sendPatchToEditBuffer(slot.patch, `${slot.name || slot.patch.name || 'Audition'} (Borrow)`);
+const archiveBrowser = createArchiveBrowser({
+  elements: el,
+  defaultGroupLabel: 'Matrix Group',
+  backupFileSuffix: '.m1000bank.json',
+  syxInvalidMessage: 'No valid Matrix-1000/6 SysEx patches found in file',
+  auditionTooltip: 'Send directly to Matrix-1000 Edit Buffer (0DH) without modifying user slots or your working group',
+  getWorkingBank: () => state.workingBank,
+  getArchives: () => state.archives,
+  setArchives: (next) => { state.archives = next; },
+  countPopulatedSlots,
+  getSlotCount: () => GROUP_SIZE,
+  getSlotEntries: (bank) =>
+    bank.slots.slice(0, GROUP_SIZE).map((slot, i) => ({
+      key: i,
+      numText: String(i + 1).padStart(2, '0'),
+      nameText: slot.name || slot.patch.name || (slot.empty ? '— empty —' : `Slot ${i + 1}`),
+      empty: Boolean(slot.empty),
+      slot,
+    })),
+  getDefaultDestValue: () => {
+    const curIdx = isWritableOrigin() ? findGroupSlotIndex(state.origin.bank, state.origin.patchNum) : 0;
+    return curIdx >= 0 ? curIdx : 0;
+  },
+  getDestLabel: (val) => {
+    const destAddr = slotToHardwareAddress(state.workingBank.groupId, Number(val) || 0);
+    return `#${formatPatch3(destAddr.bank, destAddr.patchNum)}`;
+  },
+  todayDateString,
+  sanitizeFilename,
+  supportsFileSystemAccess,
+  pickOpenBankFile,
+  pickSaveBankFile,
+  writeTextToHandle,
+  triggerDownload,
+  addBankToArchive,
+  deleteArchiveBank,
+  serializeBankJson,
+  parseBankJson,
+  decodeMultiSysEx,
+  bankFromSysExPatches,
+  guardUnsavedScratch: guardUnsavedChanges,
+  confirmReplaceGroup: async (name) => {
+    if (!state.fileDirty) return true;
+    const choice = await promptUnsaved({
+      title: 'Unsaved Patch Group Changes',
+      message: `Patch group "${state.workingBank.name}" has unsaved local edits. What would you like to do before you load "${name}"?`,
+      primaryLabel: state.midiOut ? 'Store Group' : null,
+      secondaryLabel: 'Save to Disk…',
+      discardLabel: 'Discard Changes',
     });
-
-    const btnPull = document.createElement('button');
-    btnPull.type = 'button';
-    btnPull.className = 'btn btn-mini btn-secondary';
-    btnPull.textContent = `Pull → #${destLabel}`;
-    btnPull.addEventListener('click', () => {
-      const targetIdx = Number(el.browserDestSlot.value) || 0;
-      const target = state.workingBank.slots[targetIdx];
-      target.patch = clonePatch(slot.patch);
-      target.name = slot.name || slot.patch.name || `Pulled ${i + 1}`;
-      target.empty = false;
-      target.synced = false;
-      markBankModified(true);
-      renderBankSidebar();
-      const addr = slotToHardwareAddress(state.workingBank.groupId, targetIdx);
-      setActionStatus(`Pulled "${target.name}" into group slot #${formatPatch3(addr.bank, addr.patchNum)}`, 'ok');
-      for (let next = targetIdx + 1; next < GROUP_SIZE; next++) {
-        if (state.workingBank.slots[next].empty) { el.browserDestSlot.value = String(next); break; }
-      }
-      renderBankBrowser();
-    });
-
-    row.append(num, name, btnAudition, btnPull);
-    el.browserPatchList.appendChild(row);
-  }
-}
-
-async function openReferenceBankFile(file) {
-  if (!file) return;
-  try {
-    let bank;
-    if (/\.syx$/i.test(file.name)) {
-      const patches = decodeMultiSysEx(new Uint8Array(await file.arrayBuffer()));
-      if (patches.length === 0) {
-        setActionStatus('No valid Matrix-1000/6 SysEx patches found in file', 'error');
-        return;
-      }
-      bank = bankFromSysExPatches(patches, file.name, state.workingBank.groupId);
-    } else {
-      bank = parseBankJson(await file.text());
+    if (choice === 'cancel') return false;
+    if (choice === 'store-origin') {
+      await sendWholeGroupToHardware();
+    } else if (choice === 'store-as') {
+      const saved = await groupFileIO.save(false);
+      if (!saved) return false;
     }
-    bank.id = `ref-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    state.sessionRefBanks.unshift(bank);
-    state.selectedBrowserBankId = bank.id;
-    renderBankBrowser();
-    setActionStatus(`Opened reference bank "${bank.name}"`, 'ok');
-  } catch (err) {
-    setActionStatus(`Could not read ${file.name}: ${err.message}`, 'error');
-  }
-}
+    return true;
+  },
+  onStartFreshGroup: (nextName, archiveName) => {
+    loadBankIntoWorkspace(createEmptyBank(nextName, state.workingBank.groupId), null, '');
+    setActionStatus(`Archived "${archiveName}" & started fresh 20-slot group`, 'ok');
+  },
+  onLoadWholeGroup: (cloned, name) => {
+    loadBankIntoWorkspace(cloned, null, '');
+    setActionStatus(`Loaded group "${name}" into workspace`, 'ok');
+  },
+  onAuditionSlot: ({ slot }) => {
+    sendPatchToEditBuffer(slot.patch, `${slot.name || slot.patch.name || 'Audition'} (Borrow)`);
+  },
+  onPullSlot: ({ key: i, slot }, destVal) => {
+    const targetIdx = Number(destVal) || 0;
+    const target = state.workingBank.slots[targetIdx];
+    target.patch = clonePatch(slot.patch);
+    target.name = slot.name || slot.patch.name || `Pulled ${i + 1}`;
+    target.empty = false;
+    target.synced = false;
+    markBankModified(true);
+    renderBankSidebar();
+    const addr = slotToHardwareAddress(state.workingBank.groupId, targetIdx);
+    setActionStatus(`Pulled "${target.name}" into group slot #${formatPatch3(addr.bank, addr.patchNum)}`, 'ok');
+    for (let next = targetIdx + 1; next < GROUP_SIZE; next++) {
+      if (state.workingBank.slots[next].empty) return String(next);
+    }
+    return null;
+  },
+  onArchiveListChanged: renderBankSidebar,
+  setActionStatus,
+});
 
 // ==================== EVENT WIRING ====================
 function bindEvents() {
-  el.midiIn.addEventListener('change', () => { selectMidiIn(el.midiIn.value); el.midiIn.blur(); });
-  el.midiOut.addEventListener('change', () => { selectMidiOut(el.midiOut.value); el.midiOut.blur(); });
+  midiHost.bind();
   el.midiChannel.addEventListener('change', () => {
     state.channel = Number(el.midiChannel.value);
     el.midiChannel.blur();
     savePrefs();
     setActionStatus(`MIDI Channel set to ${state.channel}`);
-  });
-  el.btnRefreshMidi.addEventListener('click', () => {
-    if (state.midiAccess) { populateMidiPorts(); setActionStatus('Refreshed MIDI ports'); }
-    else initWebMIDI();
   });
 
   // Top toolbar actions
@@ -2075,7 +1620,7 @@ function bindEvents() {
       if (choice === 'store-origin') {
         await sendWholeGroupToHardware();
       } else if (choice === 'store-as') {
-        const saved = await saveBankToDisk(false);
+        const saved = await groupFileIO.save(false);
         if (!saved) {
           el.ramGroupSelect.value = String(prevId);
           return;
@@ -2089,11 +1634,8 @@ function bindEvents() {
       fresh.slots[i] = createEmptySlot(i, null);
     }
     state.workingBank = fresh;
-    state.activeFileHandle = null;
-    state.activeFileName = '';
-    state.fileDirty = false;
     saveWorkingBank(state.workingBank);
-    updateBankFileStatus();
+    groupFileIO.unlink(false);
     renderBankSidebar();
 
     if (state.midiIn && state.midiOut) {
@@ -2160,73 +1702,8 @@ function bindEvents() {
     setActionStatus(`Cleared bank slot #${fullStr}`);
   });
 
-  el.btnBankOpen.addEventListener('click', openBankFromDisk);
-  el.fileOpenBank.addEventListener('change', (e) => { openBankFromFileObject(e.target.files?.[0], null); e.target.value = ''; });
-  el.btnBankSave.addEventListener('click', () => saveBankToDisk(false));
-  el.btnBankSaveAs.addEventListener('click', () => saveBankToDisk(true));
-  el.btnBankExportSyx.addEventListener('click', exportWholeGroupSyx);
-  el.btnStashNew.addEventListener('click', openStashDialog);
-  el.btnOpenArchive.addEventListener('click', openBankBrowserDialog);
-
-  window.addEventListener('keydown', (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-      e.preventDefault();
-      saveBankToDisk(false);
-    }
-  });
-
-  el.stashForm.addEventListener('submit', confirmStashAndNew);
-  el.btnStashCancel.addEventListener('click', () => el.stashDialog.close());
-
-  el.btnCloseBrowser.addEventListener('click', () => el.bankBrowserDialog.close());
-  el.browserDestSlot.addEventListener('change', () => { el.browserDestSlot.blur(); renderBankBrowser(); });
-  el.btnBrowserOpenFile.addEventListener('click', async () => {
-    if (supportsFileSystemAccess()) {
-      try {
-        const { file } = await pickOpenBankFile();
-        await openReferenceBankFile(file);
-      } catch (err) {
-        if (err.name !== 'AbortError') setActionStatus(`Open failed: ${err.message}`, 'error');
-      }
-    } else {
-      el.fileBrowserRef.click();
-    }
-  });
-  el.fileBrowserRef.addEventListener('change', (e) => { openReferenceBankFile(e.target.files?.[0]); e.target.value = ''; });
-  el.btnBrowserLoadWhole.addEventListener('click', async () => {
-    const selected = getAllBrowserBanks().find((b) => b.id === state.selectedBrowserBankId);
-    if (!selected) return;
-    if (!(await guardUnsavedChanges(`load group "${selected.name}"`))) return;
-    if (state.fileDirty) {
-      const choice = await promptUnsaved({
-        title: 'Unsaved Patch Group Changes',
-        message: `Patch group "${state.workingBank.name}" has unsaved local edits. What would you like to do before you load "${selected.name}"?`,
-        primaryLabel: state.midiOut ? 'Store Group' : null,
-        secondaryLabel: 'Save to Disk…',
-        discardLabel: 'Discard Changes',
-      });
-      if (choice === 'cancel') return;
-      if (choice === 'store-origin') {
-        await sendWholeGroupToHardware();
-      } else if (choice === 'store-as') {
-        const saved = await saveBankToDisk(false);
-        if (!saved) return;
-      }
-    }
-    loadBankIntoWorkspace(parseBankJson(serializeBankJson(selected)), null, '');
-    el.bankBrowserDialog.close();
-    setActionStatus(`Loaded group "${selected.name}" into workspace`, 'ok');
-  });
-  el.btnBrowserDelete.addEventListener('click', () => {
-    const selected = state.archives.find((b) => b.id === state.selectedBrowserBankId);
-    if (!selected) return;
-    if (!confirm(`Delete archived bank "${selected.name}" from local browser storage?`)) return;
-    state.archives = deleteArchiveBank(selected.id);
-    state.selectedBrowserBankId = getAllBrowserBanks()[0]?.id || null;
-    renderBankSidebar();
-    renderBankBrowser();
-    setActionStatus(`Deleted archive "${selected.name}"`);
-  });
+  groupFileIO.bind();
+  archiveBrowser.bind();
 
   el.btnCopySysex.addEventListener('click', async () => {
     try {
@@ -2243,7 +1720,7 @@ function bindEvents() {
 async function boot() {
   if (!window.name) window.name = 'webmidi-editor-matrix1000';
   populateStaticSelects();
-  buildParameterControls();
+  paramControls.build();
   buildModMatrixControls();
   promptUnsaved = createUnsavedDialog(el.unsavedDialog);
 
@@ -2281,7 +1758,7 @@ async function boot() {
       kind: 'ram',
       bank: addr.bank,
       patchNum: addr.patchNum,
-      label: name ? `RAM #${fullStr} · ${name}` : `RAM #${fullStr}`,
+      label: name ? `#${fullStr} · ${name}` : `#${fullStr}`,
     };
     state.scratchDirty = false;
   }
@@ -2290,14 +1767,8 @@ async function boot() {
   renderBankSidebar();
   bindEvents();
   kbdController.updateDisplay();
-  initWebMIDI();
-
-  const savedHandle = await loadRememberedFileHandle();
-  if (savedHandle && savedHandle.name) {
-    state.activeFileHandle = savedHandle;
-    state.activeFileName = savedHandle.name;
-    updateBankFileStatus();
-  }
+  midiHost.init();
+  await groupFileIO.restoreHandle();
 }
 
 boot();

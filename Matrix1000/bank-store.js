@@ -15,15 +15,12 @@ import {
   decodePatchSysEx,
 } from './matrix1000-midi.js';
 import {
+  createBankStore,
   todayDateString,
-  sanitizeFilename as sharedSanitizeFilename,
   supportsFileSystemAccess,
-  createHandleStore,
   writeTextToHandle,
-  pickOpenBankFile as sharedPickOpen,
-  pickSaveBankFile as sharedPickSave,
   triggerDownload,
-} from '../common/file-io.js';
+} from '../common/bank-store-factory.js';
 
 export {
   todayDateString,
@@ -45,20 +42,6 @@ export const RAM_GROUPS = [
   { id: 8, bank: 1, start: 60, label: '160–179 (Bank 1)' },
   { id: 9, bank: 1, start: 80, label: '180–199 (Bank 1)' },
 ];
-
-const WORKING_BANK_KEY = 'oberheim-m1000-working-bank-v1';
-const ARCHIVE_BANKS_KEY = 'oberheim-m1000-bank-archive-v1';
-const SCRATCH_STATE_KEY = 'oberheim-m1000-scratch-v1';
-const handleStore = createHandleStore('oberheim-m1000-fs-handles-v1');
-
-export function sanitizeFilename(name) {
-  return sharedSanitizeFilename(name, 'matrix1000-bank');
-}
-
-export const saveRememberedFileHandle = (h) => handleStore.save(h);
-export const loadRememberedFileHandle = () => handleStore.load();
-export const pickOpenBankFile = () => sharedPickOpen('Matrix-1000 Bank (.json) or SysEx (.syx)');
-export const pickSaveBankFile = (name) => sharedPickSave(name, 'Oberheim Matrix-1000 Bank JSON (.json)');
 
 export function getGroupInfo(groupId) {
   return RAM_GROUPS[Math.max(0, Math.min(RAM_GROUPS.length - 1, Number(groupId) || 0))];
@@ -133,127 +116,62 @@ export function normalizeBank(raw) {
   return base;
 }
 
-export function countPopulatedSlots(bank) {
-  let count = 0;
-  for (let i = 0; i < GROUP_SIZE; i++) {
-    if (bank?.slots?.[i] && !bank.slots[i].empty) count++;
-  }
-  return count;
-}
-
-export function loadWorkingBank() {
-  try {
-    const raw = localStorage.getItem(WORKING_BANK_KEY);
-    if (!raw) return createEmptyBank();
-    return normalizeBank(JSON.parse(raw));
-  } catch {
-    return createEmptyBank();
-  }
-}
-
-export function saveWorkingBank(bank) {
-  bank.updated = new Date().toISOString();
-  try {
-    localStorage.setItem(WORKING_BANK_KEY, JSON.stringify(bank));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function loadScratchState() {
-  try {
-    const raw = localStorage.getItem(SCRATCH_STATE_KEY);
-    if (!raw) return null;
-    const obj = JSON.parse(raw);
-    if (!obj || !obj.patch) return null;
-    return {
-      patch: clonePatch(obj.patch),
-      cleanPatch: clonePatch(obj.cleanPatch || obj.patch),
-      origin: obj.origin || { kind: 'init', bank: null, patchNum: null, label: 'Init 1-Osc Saw' },
-      dirty: Boolean(obj.dirty),
-    };
-  } catch {
-    return null;
-  }
-}
-
-export function saveScratchState({ patch, cleanPatch, origin, dirty }) {
-  try {
-    localStorage.setItem(
-      SCRATCH_STATE_KEY,
-      JSON.stringify({ patch, cleanPatch, origin, dirty })
-    );
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-export function loadArchiveBanks() {
-  try {
-    const raw = localStorage.getItem(ARCHIVE_BANKS_KEY);
-    if (!raw) return [];
-    const arr = JSON.parse(raw);
-    if (!Array.isArray(arr)) return [];
-    return arr.map((b) => normalizeBank(b));
-  } catch {
-    return [];
-  }
-}
-
-export function saveArchiveBanks(banks) {
-  try {
-    localStorage.setItem(ARCHIVE_BANKS_KEY, JSON.stringify(banks));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function addBankToArchive(bank, archiveName) {
-  const archives = loadArchiveBanks();
-  const snapshot = normalizeBank(JSON.parse(JSON.stringify(bank)));
-  snapshot.id = `m1k-arch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  snapshot.name = (archiveName || bank.name || `${todayDateString()} Matrix Bank`).trim();
-  for (let i = 0; i < GROUP_SIZE; i++) {
-    snapshot.slots[i].synced = false;
-  }
-  archives.unshift(snapshot);
-  saveArchiveBanks(archives);
-  return { snapshot, archives };
-}
-
-export function deleteArchiveBank(bankId) {
-  const archives = loadArchiveBanks().filter((b) => b.id !== bankId);
-  saveArchiveBanks(archives);
-  return archives;
-}
-
-export function serializeBankJson(bank) {
-  const clean = {
-    version: 1,
-    synth: 'oberheim-matrix-1000',
-    name: bank.name || `${todayDateString()} Matrix Bank`,
-    groupId: getGroupInfo(bank.groupId).id,
-    created: bank.created || todayDateString(),
-    updated: new Date().toISOString(),
-    slots: bank.slots.slice(0, GROUP_SIZE).map((s) => ({
+const store = createBankStore({
+  synthId: 'oberheim-matrix-1000',
+  defaultExportName: 'Matrix Bank',
+  archiveIdPrefix: 'm1k-arch',
+  workingBankKey: 'oberheim-m1000-working-bank-v1',
+  archiveBanksKey: 'oberheim-m1000-bank-archive-v1',
+  scratchStateKey: 'oberheim-m1000-scratch-v1',
+  handleDbName: 'oberheim-m1000-fs-handles-v1',
+  filenameFallback: 'matrix1000-bank',
+  openPickerDesc: 'Matrix-1000 Bank (.json) or SysEx (.syx)',
+  savePickerDesc: 'Oberheim Matrix-1000 Bank JSON (.json)',
+  jsonSlotsError: 'Not a valid Matrix-1000 bank JSON file (missing "slots" array)',
+  createEmptyBank,
+  normalizeBank,
+  forEachSlot: (bank, fn) => {
+    for (let i = 0; i < GROUP_SIZE; i++) {
+      fn(bank?.slots?.[i], i);
+    }
+  },
+  getExportGroupId: (bank) => getGroupInfo(bank.groupId).id,
+  serializeSlots: (bank) =>
+    bank.slots.slice(0, GROUP_SIZE).map((s) => ({
       name: s.name || '',
       notes: s.notes || '',
       empty: Boolean(s.empty),
       patch: clonePatch(s.patch),
     })),
-  };
-  return JSON.stringify(clean, null, 2) + '\n';
-}
+  validateJsonSlots: (parsed) => Array.isArray(parsed.slots),
+  normalizeScratch: (obj) => ({
+    patch: clonePatch(obj.patch),
+    cleanPatch: clonePatch(obj.cleanPatch || obj.patch),
+    origin: obj.origin || { kind: 'init', bank: null, patchNum: null, label: 'Init 1-Osc Saw' },
+    dirty: Boolean(obj.dirty),
+  }),
+  decodeSingleSysEx: decodePatchSysEx,
+});
 
-export function parseBankJson(text) {
-  const parsed = JSON.parse(text);
-  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.slots)) {
-    throw new Error('Not a valid Matrix-1000 bank JSON file (missing "slots" array)');
-  }
-  return normalizeBank(parsed);
-}
+export const {
+  sanitizeFilename,
+  saveRememberedFileHandle,
+  loadRememberedFileHandle,
+  pickOpenBankFile,
+  pickSaveBankFile,
+  countPopulatedSlots,
+  loadWorkingBank,
+  saveWorkingBank,
+  loadScratchState,
+  saveScratchState,
+  loadArchiveBanks,
+  saveArchiveBanks,
+  addBankToArchive,
+  deleteArchiveBank,
+  serializeBankJson,
+  parseBankJson,
+  decodeMultiSysEx,
+} = store;
 
 export function encodeBankSysEx(bank) {
   const g = getGroupInfo(bank.groupId);
@@ -267,31 +185,6 @@ export function encodeBankSysEx(bank) {
     out.set(msg, i * PATCH_SYSEX_LENGTH);
   }
   return out;
-}
-
-export function decodeMultiSysEx(bytes) {
-  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  const patches = [];
-  let i = 0;
-  while (i < data.length) {
-    if (data[i] !== 0xF0) {
-      i++;
-      continue;
-    }
-    let end = i + 1;
-    while (end < data.length && data[end] !== 0xF7) {
-      end++;
-    }
-    if (end < data.length && data[end] === 0xF7) {
-      const slice = data.subarray(i, end + 1);
-      const decoded = decodePatchSysEx(slice);
-      if (decoded) patches.push(decoded);
-      i = end + 1;
-    } else {
-      break;
-    }
-  }
-  return patches;
 }
 
 export function bankFromSysExPatches(patches, bankName = 'Imported Matrix SysEx', groupId = 0) {
