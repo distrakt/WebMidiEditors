@@ -20,6 +20,8 @@ import {
   supportsFileSystemAccess,
   writeTextToHandle,
   triggerDownload,
+  bytesToPackedHex,
+  packedHexToBytes,
 } from '../common/bank-store-factory.js';
 
 export {
@@ -27,20 +29,22 @@ export {
   supportsFileSystemAccess,
   writeTextToHandle,
   triggerDownload,
+  bytesToPackedHex,
+  packedHexToBytes,
 };
 
 export const GROUP_SIZE = 20;
 export const RAM_GROUPS = [
-  { id: 0, bank: 0, start: 0,  label: '000–019 (Bank 0)' },
-  { id: 1, bank: 0, start: 20, label: '020–039 (Bank 0)' },
-  { id: 2, bank: 0, start: 40, label: '040–059 (Bank 0)' },
-  { id: 3, bank: 0, start: 60, label: '060–079 (Bank 0)' },
-  { id: 4, bank: 0, start: 80, label: '080–099 (Bank 0)' },
-  { id: 5, bank: 1, start: 0,  label: '100–119 (Bank 1)' },
-  { id: 6, bank: 1, start: 20, label: '120–139 (Bank 1)' },
-  { id: 7, bank: 1, start: 40, label: '140–159 (Bank 1)' },
-  { id: 8, bank: 1, start: 60, label: '160–179 (Bank 1)' },
-  { id: 9, bank: 1, start: 80, label: '180–199 (Bank 1)' },
+  { id: 0, bank: 0, start: 0,  label: '000–019 (Bank 0)', shortLabel: '000–019' },
+  { id: 1, bank: 0, start: 20, label: '020–039 (Bank 0)', shortLabel: '020–039' },
+  { id: 2, bank: 0, start: 40, label: '040–059 (Bank 0)', shortLabel: '040–059' },
+  { id: 3, bank: 0, start: 60, label: '060–079 (Bank 0)', shortLabel: '060–079' },
+  { id: 4, bank: 0, start: 80, label: '080–099 (Bank 0)', shortLabel: '080–099' },
+  { id: 5, bank: 1, start: 0,  label: '100–119 (Bank 1)', shortLabel: '100–119' },
+  { id: 6, bank: 1, start: 20, label: '120–139 (Bank 1)', shortLabel: '120–139' },
+  { id: 7, bank: 1, start: 40, label: '140–159 (Bank 1)', shortLabel: '140–159' },
+  { id: 8, bank: 1, start: 60, label: '160–179 (Bank 1)', shortLabel: '160–179' },
+  { id: 9, bank: 1, start: 80, label: '180–199 (Bank 1)', shortLabel: '180–199' },
 ];
 
 export function getGroupInfo(groupId) {
@@ -57,17 +61,23 @@ export function slotToHardwareAddress(groupId, slotIdx) {
 export function createEmptySlot(index = 0, seedTemplate = null) {
   const patch = createInitPatch(seedTemplate || 'saw');
   if (!seedTemplate) patch.name = '';
+  const now = seedTemplate ? new Date().toISOString() : '';
   return {
     name: seedTemplate ? patch.name : '',
     notes: '',
+    created: now,
+    updated: now,
     patch,
     empty: !seedTemplate,
     synced: false,
+    diskSynced: false,
+    synthNeedsClear: false,
   };
 }
 
 export function createEmptyBank(name = '', groupId = 0) {
   const today = todayDateString();
+  const g = getGroupInfo(groupId);
   const slots = [];
   for (let i = 0; i < GROUP_SIZE; i++) {
     const seed = i === 0 ? 'saw' : i === 1 ? 'brass' : i === 2 ? 'pad' : null;
@@ -77,8 +87,8 @@ export function createEmptyBank(name = '', groupId = 0) {
     version: 1,
     synth: 'oberheim-matrix-1000',
     id: `m1k-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    name: name || `${today} Matrix Bank`,
-    groupId: getGroupInfo(groupId).id,
+    name: name || `matrix1000-${g.shortLabel.replace(/[^0-9]+/g, '-')}.json`,
+    groupId: g.id,
     created: today,
     updated: new Date().toISOString(),
     slots,
@@ -98,17 +108,35 @@ export function normalizeBank(raw) {
   const rawSlots = Array.isArray(raw?.slots) ? raw.slots : [];
   for (let i = 0; i < GROUP_SIZE; i++) {
     const src = rawSlots[i];
-    if (src && typeof src === 'object' && src.patch) {
-      const cloned = clonePatch(src.patch);
-      const label = typeof src.name === 'string' ? src.name.slice(0, 40) : cloned.name;
-      if (!cloned.name && label) cloned.name = normalizeHardwareName(label).trim();
-      base.slots[i] = {
-        name: label || '',
-        notes: typeof src.notes === 'string' ? src.notes.slice(0, 200) : '',
-        patch: cloned,
-        empty: Boolean(src.empty),
-        synced: Boolean(src.synced),
-      };
+    if (src && typeof src === 'object') {
+      let cloned = null;
+      if (typeof src.sysex === 'string' && src.sysex.trim()) {
+        const syxBytes = packedHexToBytes(src.sysex);
+        const decoded = syxBytes ? decodePatchSysEx(syxBytes) : null;
+        if (decoded) cloned = decoded.patch;
+      } else if (src.patch) {
+        cloned = clonePatch(src.patch);
+      }
+
+      if (cloned && !src.empty) {
+        const label = typeof src.name === 'string' ? src.name.slice(0, 40) : cloned.name;
+        if (!cloned.name && label) cloned.name = normalizeHardwareName(label).trim();
+        base.slots[i] = {
+          name: label || '',
+          notes: typeof src.notes === 'string' ? src.notes.slice(0, 200) : '',
+          created: typeof src.created === 'string' ? src.created : '',
+          updated: typeof src.updated === 'string' ? src.updated : '',
+          patch: cloned,
+          empty: false,
+          synced: Boolean(src.synced),
+          diskSynced: Boolean(src.diskSynced),
+          synthNeedsClear: false,
+        };
+      } else {
+        const blank = createEmptySlot(i, null);
+        blank.synthNeedsClear = Boolean(src.synthNeedsClear);
+        base.slots[i] = blank;
+      }
     } else if (rawSlots.length > 0) {
       base.slots[i] = createEmptySlot(i, null);
     }
@@ -118,16 +146,16 @@ export function normalizeBank(raw) {
 
 const store = createBankStore({
   synthId: 'oberheim-matrix-1000',
-  defaultExportName: 'Matrix Bank',
+  defaultExportName: 'Matrix-1000 Group',
   archiveIdPrefix: 'm1k-arch',
   workingBankKey: 'oberheim-m1000-working-bank-v1',
   archiveBanksKey: 'oberheim-m1000-bank-archive-v1',
   scratchStateKey: 'oberheim-m1000-scratch-v1',
   handleDbName: 'oberheim-m1000-fs-handles-v1',
-  filenameFallback: 'matrix1000-bank',
-  openPickerDesc: 'Matrix-1000 Bank (.json) or SysEx (.syx)',
-  savePickerDesc: 'Oberheim Matrix-1000 Bank JSON (.json)',
-  jsonSlotsError: 'Not a valid Matrix-1000 bank JSON file (missing "slots" array)',
+  filenameFallback: 'matrix1000-group',
+  openPickerDesc: 'Matrix-1000 Patch Group (.json) or SysEx (.syx)',
+  savePickerDesc: 'Oberheim Matrix-1000 Patch Group JSON (.json)',
+  jsonSlotsError: 'Not a valid Matrix-1000 patch group JSON file (missing "slots" array)',
   createEmptyBank,
   normalizeBank,
   forEachSlot: (bank, fn) => {
@@ -136,13 +164,33 @@ const store = createBankStore({
     }
   },
   getExportGroupId: (bank) => getGroupInfo(bank.groupId).id,
-  serializeSlots: (bank) =>
-    bank.slots.slice(0, GROUP_SIZE).map((s) => ({
-      name: s.name || '',
-      notes: s.notes || '',
-      empty: Boolean(s.empty),
-      patch: clonePatch(s.patch),
-    })),
+  serializeSlots: (bank) => {
+    const g = getGroupInfo(bank.groupId);
+    return bank.slots.slice(0, GROUP_SIZE).map((s, i) => {
+      if (!s || s.empty) {
+        return {
+          name: '',
+          notes: '',
+          created: '',
+          updated: '',
+          empty: true,
+          sysex: '',
+        };
+      }
+      const syx = encodePatchSysEx(s.patch, {
+        opcode: OPCODE_SINGLE_PATCH,
+        patchNum: g.start + i,
+      });
+      return {
+        name: s.name || s.patch?.name || '',
+        notes: s.notes || '',
+        created: s.created || '',
+        updated: s.updated || '',
+        empty: false,
+        sysex: bytesToPackedHex(syx),
+      };
+    });
+  },
   validateJsonSlots: (parsed) => Array.isArray(parsed.slots),
   normalizeScratch: (obj) => ({
     patch: clonePatch(obj.patch),
@@ -193,14 +241,18 @@ export function bankFromSysExPatches(patches, bankName = 'Imported Matrix SysEx'
     bank.slots[i] = createEmptySlot(i, null);
   }
   const subset = patches.slice(0, GROUP_SIZE);
+  const now = new Date().toISOString();
   subset.forEach((item, idx) => {
     const p = clonePatch(item.patch);
     bank.slots[idx] = {
       name: p.name || `Patch ${String(item.patchNum).padStart(2, '0')}`,
       notes: '',
+      created: now,
+      updated: now,
       patch: p,
       empty: false,
       synced: false,
+      diskSynced: false,
     };
   });
   return bank;

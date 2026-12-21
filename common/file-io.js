@@ -118,8 +118,8 @@ export async function pickOpenBankFile(description = 'Synth Bank (.json) or SysE
   return { handle, file };
 }
 
-export async function pickSaveBankFile(suggestedName, description = 'Synth Bank JSON (.json)') {
-  return window.showSaveFilePicker({
+export async function pickSaveBankFile(suggestedName, description = 'Synth Bank JSON (.json)', startIn = null) {
+  const opts = {
     suggestedName,
     types: [
       {
@@ -127,7 +127,15 @@ export async function pickSaveBankFile(suggestedName, description = 'Synth Bank 
         accept: { 'application/json': ['.json'] },
       },
     ],
-  });
+  };
+  if (startIn) {
+    try {
+      return await window.showSaveFilePicker({ ...opts, startIn });
+    } catch (err) {
+      if (err.name === 'AbortError') throw err;
+    }
+  }
+  return window.showSaveFilePicker(opts);
 }
 
 export function triggerDownload(filename, data, mimeType = 'application/octet-stream') {

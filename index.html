@@ -56,5 +56,86 @@
       </a>
     </main>
   </div>
+
+  <div class="chassis chassis-narrow chassis-intro">
+    <details class="intro-rack">
+      <summary>
+        <div class="brand">
+          <div class="brand-badge brand-badge-amber" aria-hidden="true">?</div>
+          <div class="brand-text">
+            <h2 class="intro-rack-title">INTRODUCTION</h2>
+            <p class="subtitle">Welcome, Requirements &amp; Key Concepts</p>
+          </div>
+        </div>
+        <span class="intro-disclosure" aria-hidden="true">&#9656;</span>
+      </summary>
+
+      <div class="intro-rack-body">
+        <section class="intro-section">
+          <h3>Welcome</h3>
+          <p>
+            These editors exist because I was not fully satisfied with the existing offerings. My aim was to make every
+            synth accessible with the easiest, funnest parameters right up top, and all the more nuanced ones available
+            when needed. Also, I wanted to elegantly join the editing and librarian features. It&rsquo;s a tricky thing
+            no matter how you slice it, but reading the Key Concepts below will smooth the process.
+          </p>
+          <p class="intro-sig">&mdash; David Van Brink, 2026</p>
+        </section>
+
+        <section class="intro-section">
+          <h3>Requirements</h3>
+          <p>
+            You must use a browser that supports Web MIDI. <strong>Chrome</strong> and <strong>Edge</strong> do.
+            Notably, Safari does not.
+          </p>
+        </section>
+
+        <section class="intro-section">
+          <h3>Key Concepts</h3>
+          <dl class="intro-glossary">
+            <dt>Patch Group</dt>
+            <dd>(Or just Group.) A batch of patches.</dd>
+            <dt>Patch Group Slot</dt>
+            <dd>One entry in the patch group.</dd>
+            <dt>Synth Slot</dt>
+            <dd>A preset on the synth.</dd>
+            <dt>Scratch Patch</dt>
+            <dd>The one you&rsquo;re editing.</dd>
+          </dl>
+
+          <dl class="intro-glossary">
+            <dt>Save</dt>
+            <dd>Save the scratch patch to the patch group, or save the group to a file on your computer.</dd>
+            <dt>Open</dt>
+            <dd>Read a file from your computer.</dd>
+            <dt>Store</dt>
+            <dd>Send a patch or group to the synth.</dd>
+            <dt>Fetch</dt>
+            <dd>Retrieve a patch or group from the synth.</dd>
+          </dl>
+
+          <p>
+            <strong>Patch Group.</strong> This is the left sidebar of the window. You work on a small batch of patches
+            at any time, around 15 or 20 depending on the synth. It&rsquo;s potentially in four different places! On a
+            disk file, in a slot of the patch group sidebar of the window, in the scratch patch and sliders of the
+            window, and lastly in the synth&rsquo;s patch slots. Next to each row of the sidebar are two colored
+            circles; hover the mouse over to see the status and actions.
+          </p>
+
+          <p>
+            <strong>Patch Editor.</strong> This is most of the window, the sliders and controls that define the patch.
+            There are around three dozen that are always visible. Most synths have more controls than that, lots more!
+            Click the bottom &ldquo;Deep Dive&rdquo; bar to reveal the rest.
+          </p>
+
+          <p>
+            <strong>Scratch Patch.</strong> When editing a patch, it lives on the synth in a scratch area. On some
+            synths this steals the last user patch slot of the synth. (For example, on Sequential Circuits MAX, it uses
+            patch slot 99; on the Behringer Pro-800 it steals Bank D Patch 99.)
+          </p>
+        </section>
+      </div>
+    </details>
+  </div>
 </body>
 </html>

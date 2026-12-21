@@ -25,6 +25,8 @@ import {
   supportsFileSystemAccess,
   writeTextToHandle,
   triggerDownload,
+  bytesToPackedHex,
+  packedHexToBytes,
 } from '../common/bank-store-factory.js';
 
 export {
@@ -32,6 +34,8 @@ export {
   supportsFileSystemAccess,
   writeTextToHandle,
   triggerDownload,
+  bytesToPackedHex,
+  packedHexToBytes,
 };
 
 export const MAX_GROUP_SIZE = 20;
@@ -48,15 +52,17 @@ export const RAM_GROUPS = (() => {
       const end = start + count - 1;
       const startStr = `${letter}${String(start).padStart(2, '0')}`;
       const endStr = `${letter}${String(end).padStart(2, '0')}`;
+      const shortLabel = `${startStr}–${endStr}`;
       groups.push({
         id,
         bank: b,
         start,
         count,
         baseSlot: b * 100 + start,
+        shortLabel,
         label: isLast
-          ? `${startStr}–${endStr} (19 · D99 Scratch)`
-          : `${startStr}–${endStr} (Bank ${letter})`,
+          ? `${shortLabel} (19 · D99 Scratch)`
+          : `${shortLabel} (Bank ${letter})`,
       });
       id++;
     }
@@ -87,17 +93,23 @@ export function slotToHardwareAddress(groupId, slotIdx) {
 export function createEmptySlot(seedTemplate = null) {
   const patch = createInitPatch(seedTemplate || 'saw');
   if (!seedTemplate) patch.name = '';
+  const now = seedTemplate ? new Date().toISOString() : '';
   return {
     name: seedTemplate ? patch.name : '',
     notes: '',
+    created: now,
+    updated: now,
     patch,
     empty: !seedTemplate,
     synced: false,
+    diskSynced: false,
+    synthNeedsClear: false,
   };
 }
 
 export function createEmptyBank(name = '', groupId = 0) {
   const today = todayDateString();
+  const g = getGroupInfo(groupId);
   const slots = [];
   for (let i = 0; i < MAX_GROUP_SIZE; i++) {
     const seed = i === 0 ? 'saw' : i === 1 ? 'brass' : i === 2 ? 'pad' : null;
@@ -107,8 +119,8 @@ export function createEmptyBank(name = '', groupId = 0) {
     version: 1,
     synth: 'behringer-pro-800',
     id: `p800-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    name: name || `${today} Pro-800 Bank`,
-    groupId: getGroupInfo(groupId).id,
+    name: name || `pro800-${g.shortLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.json`,
+    groupId: g.id,
     created: today,
     updated: new Date().toISOString(),
     slots,
@@ -128,28 +140,50 @@ export function normalizeBank(raw) {
   const rawSlots = Array.isArray(raw?.slots) ? raw.slots : [];
   for (let i = 0; i < MAX_GROUP_SIZE; i++) {
     const src = rawSlots[i];
-    if (src && typeof src === 'object' && src.patch) {
-      const cloned = clonePatch(src.patch);
-      const label = typeof src.name === 'string' ? src.name.slice(0, 40) : cloned.name;
-      const isEmpty = Boolean(src.empty) || isEmptySentinelName(label) || isEmptySentinelName(cloned.name);
-      if (isEmpty) {
-        cloned.name = '';
-        base.slots[i] = {
-          name: '',
-          notes: typeof src.notes === 'string' ? src.notes.slice(0, 200) : '',
-          patch: cloned,
-          empty: true,
-          synced: Boolean(src.synced),
-        };
+    if (src && typeof src === 'object') {
+      let cloned = null;
+      if (typeof src.sysex === 'string' && src.sysex.trim()) {
+        const syxBytes = packedHexToBytes(src.sysex);
+        const decoded = syxBytes ? decodePatchSysEx(syxBytes) : null;
+        if (decoded) cloned = decoded.patch;
+      } else if (src.patch) {
+        cloned = clonePatch(src.patch);
+      }
+
+      if (cloned) {
+        const label = typeof src.name === 'string' ? src.name.slice(0, 40) : cloned.name;
+        const isEmpty = Boolean(src.empty) || isEmptySentinelName(label) || isEmptySentinelName(cloned.name);
+        if (isEmpty) {
+          cloned.name = '';
+          base.slots[i] = {
+            name: '',
+            notes: typeof src.notes === 'string' ? src.notes.slice(0, 200) : '',
+            created: '',
+            updated: '',
+            patch: cloned,
+            empty: true,
+            synced: Boolean(src.synced),
+            diskSynced: Boolean(src.diskSynced),
+            synthNeedsClear: Boolean(src.synthNeedsClear),
+          };
+        } else {
+          if (!cloned.name && label) cloned.name = label;
+          base.slots[i] = {
+            name: label || '',
+            notes: typeof src.notes === 'string' ? src.notes.slice(0, 200) : '',
+            created: typeof src.created === 'string' ? src.created : '',
+            updated: typeof src.updated === 'string' ? src.updated : '',
+            patch: cloned,
+            empty: false,
+            synced: Boolean(src.synced),
+            diskSynced: Boolean(src.diskSynced),
+            synthNeedsClear: false,
+          };
+        }
       } else {
-        if (!cloned.name && label) cloned.name = label;
-        base.slots[i] = {
-          name: label || '',
-          notes: typeof src.notes === 'string' ? src.notes.slice(0, 200) : '',
-          patch: cloned,
-          empty: false,
-          synced: Boolean(src.synced),
-        };
+        const blank = createEmptySlot(null);
+        blank.synthNeedsClear = Boolean(src.synthNeedsClear);
+        base.slots[i] = blank;
       }
     } else if (rawSlots.length > 0) {
       base.slots[i] = createEmptySlot(null);
@@ -160,16 +194,16 @@ export function normalizeBank(raw) {
 
 const store = createBankStore({
   synthId: 'behringer-pro-800',
-  defaultExportName: 'Pro-800 Bank',
+  defaultExportName: 'Pro-800 Group',
   archiveIdPrefix: 'p800-arch',
   workingBankKey: 'behringer-pro800-working-bank-v1',
   archiveBanksKey: 'behringer-pro800-bank-archive-v1',
   scratchStateKey: 'behringer-pro800-scratch-v1',
   handleDbName: 'behringer-pro800-fs-handles-v1',
-  filenameFallback: 'pro800-bank',
-  openPickerDesc: 'Pro-800 Bank (.json) or SysEx (.syx)',
-  savePickerDesc: 'Behringer Pro-800 Bank JSON (.json)',
-  jsonSlotsError: 'Not a valid Pro-800 bank JSON file (missing "slots" array)',
+  filenameFallback: 'pro800-group',
+  openPickerDesc: 'Pro-800 Patch Group (.json) or SysEx (.syx)',
+  savePickerDesc: 'Behringer Pro-800 Patch Group JSON (.json)',
+  jsonSlotsError: 'Not a valid Pro-800 patch group JSON file (missing "slots" array)',
   createEmptyBank,
   normalizeBank,
   forEachSlot: (bank, fn) => {
@@ -186,12 +220,30 @@ const store = createBankStore({
   getExportGroupId: (bank) => getGroupInfo(bank.groupId).id,
   serializeSlots: (bank) => {
     const g = getGroupInfo(bank.groupId);
-    return bank.slots.slice(0, g.count).map((s) => ({
-      name: s.name || '',
-      notes: s.notes || '',
-      empty: Boolean(s.empty),
-      patch: clonePatch(s.patch),
-    }));
+    return bank.slots.slice(0, g.count).map((s, i) => {
+      if (!s || s.empty) {
+        return {
+          name: '',
+          notes: '',
+          created: '',
+          updated: '',
+          empty: true,
+          sysex: '',
+        };
+      }
+      const patchCopy = clonePatch(s.patch);
+      if (s.name && !patchCopy.name) patchCopy.name = s.name;
+      const hwSlot = Math.min(MAX_USER_SLOT, g.baseSlot + i);
+      const syx = encodePatchSysEx(patchCopy, hwSlot);
+      return {
+        name: s.name || patchCopy.name || '',
+        notes: s.notes || '',
+        created: s.created || '',
+        updated: s.updated || '',
+        empty: false,
+        sysex: bytesToPackedHex(syx),
+      };
+    });
   },
   validateJsonSlots: (parsed) => Array.isArray(parsed.slots),
   normalizeScratch: (obj) => ({
@@ -249,6 +301,7 @@ export function bankFromSysExPatches(patches, bankName = 'Imported Pro-800 SysEx
   }
   const filtered = patches.filter((item) => item.slot !== SCRATCH_SLOT);
   const subset = (filtered.length > 0 ? filtered : patches).slice(0, count);
+  const now = new Date().toISOString();
   subset.forEach((item, idx) => {
     const p = clonePatch(item.patch);
     if (isEmptySentinelName(p.name)) {
@@ -258,9 +311,12 @@ export function bankFromSysExPatches(patches, bankName = 'Imported Pro-800 SysEx
     bank.slots[idx] = {
       name: p.name || `Patch ${formatSlotCode(item.slot)}`,
       notes: '',
+      created: now,
+      updated: now,
       patch: p,
       empty: false,
       synced: false,
+      diskSynced: false,
     };
   });
   return bank;

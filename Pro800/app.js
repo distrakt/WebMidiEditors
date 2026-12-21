@@ -64,11 +64,12 @@ import {
 } from './bank-store.js';
 import { createKeyboardController } from '../common/kbd-play.js';
 import { renderEnvelopeSvg, createMidiLogger } from '../common/ui-helpers.js';
-import { createUnsavedDialog } from '../common/dialogs.js';
+import { createUnsavedDialog, createUnsavedGuards } from '../common/dialogs.js';
 import { createWebMidiHost } from '../common/webmidi-host.js';
 import { createParamControls } from '../common/param-controls.js';
 import { createArchiveBrowser } from '../common/archive-browser.js';
 import { createGroupFileIO } from '../common/group-file-io.js';
+import { createGroupSidebar, suggestGroupFilename } from '../common/group-sidebar.js';
 
 // ==================== APPLICATION STATE ====================
 const STORAGE_KEY = 'behringer-pro800-editor-prefs-v1';
@@ -102,14 +103,15 @@ const state = {
   workingBank: null,
   archives: [],
   activeFileHandle: null,
+  lastDirHandle: null,
   activeFileName: '',
   fileDirty: false,
+  alsoStoreToSynth: true,
   copiedSlot: null,
   pendingStoreResolve: null,
 };
 
 let kbdController = null;
-let promptUnsaved = null;
 
 // Gentle CC pacing for live slider drags + Pro-800 11-bit (0xF000 | lsb<<5) tracking
 const ccThrottle = new Map();
@@ -180,12 +182,13 @@ const el = {
   bankSidebar: document.getElementById('bank-sidebar'),
   bankEyebrow: document.getElementById('bank-eyebrow'),
   bankSlotCount: document.getElementById('bank-slot-count'),
+  bankDocDot: document.getElementById('bank-doc-dot'),
   bankNameInput: document.getElementById('bank-name-input'),
   ramGroupSelect: document.getElementById('ram-group-select'),
-  bankFileStatus: document.getElementById('bank-file-status'),
   btnSendBank: document.getElementById('btn-send-bank'),
   btnFetchBank: document.getElementById('btn-fetch-bank'),
-  bankProgress: document.getElementById('bank-progress'),
+  bankSynthStrip: document.getElementById('bank-synth-strip'),
+  bankSynthStripText: document.getElementById('bank-synth-strip-text'),
   bankProgressBar: document.getElementById('bank-progress-bar'),
   bankProgressText: document.getElementById('bank-progress-text'),
   bankSlotList: document.getElementById('bank-slot-list'),
@@ -212,7 +215,9 @@ const el = {
   storeBankSelect: document.getElementById('store-bank-select'),
   storePatchSelect: document.getElementById('store-patch-select'),
   storeNameInput: document.getElementById('store-name-input'),
+  storeAlsoSynth: document.getElementById('store-also-synth'),
   btnStoreCancel: document.getElementById('btn-store-cancel'),
+  btnStoreSubmit: document.getElementById('btn-store-submit'),
 
   storeGroupDialog: document.getElementById('store-group-dialog'),
   storeGroupForm: document.getElementById('store-group-form'),
@@ -271,6 +276,7 @@ function savePrefs() {
         kbdBaseNote: state.kbdBaseNote,
         followKnobs: state.followKnobs,
         sidebarOpen: state.sidebarOpen,
+        alsoStoreToSynth: state.alsoStoreToSynth,
       })
     );
   } catch {
@@ -497,8 +503,8 @@ function refreshToolbarAndOrigin() {
     el.ledPresetType.textContent = 'USR';
     el.ledPresetType.className = 'led-badge ram';
     el.btnStoreOrigin.classList.remove('hidden');
-    el.storeOriginLabel.textContent = `Store to ${code}`;
-    el.btnStoreOrigin.title = `Store scratch buffer to Pro-800 ${code} and update sidebar slot`;
+    el.storeOriginLabel.textContent = `Store → ${code}`;
+    el.btnStoreOrigin.title = `Save scratch patch to Group slot ${code} and store to Pro-800 slot ${code}`;
   } else {
     el.ledPresetNum.textContent = 'D99';
     el.ledPresetType.textContent = 'SCR';
@@ -550,28 +556,47 @@ function loadIntoScratch(patch, origin, { sendToSynth = true, statusMsg = '' } =
   if (statusMsg) setActionStatus(statusMsg, 'ok');
 }
 
-async function confirmDiscardOrStore(nextActionLabel) {
-  if (!state.scratchDirty) return true;
-
-  const writable = isWritableOrigin();
-  const writableLabel = writable ? formatSlotCode(state.origin.slot) : null;
-  const choice = await promptUnsaved({
-    originLabel: state.origin?.label || 'Scratch',
-    writableOriginLabel: writableLabel,
-    nextActionLabel,
-  });
-
-  if (choice === 'cancel') return false;
-  if (choice === 'discard') return true;
-  if (choice === 'store-origin' && writable) {
-    storeScratchToSlot(state.origin.slot, state.patch.name);
-    return true;
-  }
-  if (choice === 'store-as') {
-    return await openStoreToDialog();
-  }
-  return false;
-}
+const promptUnsaved = createUnsavedDialog(el.unsavedDialog);
+const {
+  guardUnsavedChanges: confirmDiscardOrStore,
+  guardUnsavedGroup,
+  beforeSave,
+  confirmClearSlot,
+  confirmDeleteArchive,
+} = createUnsavedGuards(promptUnsaved, {
+  synthName: 'Pro-800',
+  isScratchDirty: () => state.scratchDirty,
+  isFileDirty: () => state.fileDirty,
+  hasMidiOut: () => Boolean(state.midiOut),
+  getOriginLabel: () => state.origin?.label || 'Scratch',
+  getWritableOrigin: () => {
+    if (!isWritableOrigin()) return null;
+    const code = formatSlotCode(state.origin.slot);
+    const inGroup = findGroupSlotIndex(state.origin.slot) >= 0;
+    return { code, inGroup };
+  },
+  getGroupDocLabel: () =>
+    state.activeFileName ||
+    state.workingBank?.name ||
+    getGroupInfo(state.workingBank?.groupId ?? 0).label,
+  countUnsyncedSlots: () => {
+    const g = getGroupInfo(state.workingBank?.groupId ?? 0);
+    return (state.workingBank?.slots || [])
+      .slice(0, g.count)
+      .filter((s) => s && ((!s.empty && !s.synced) || (s.empty && s.synthNeedsClear))).length;
+  },
+  getAlsoStoreToSynth: () => state.alsoStoreToSynth,
+  setAlsoStoreToSynth: (v) => {
+    state.alsoStoreToSynth = v;
+    savePrefs();
+  },
+  onSaveScratchToOrigin: ({ writeToSynth }) =>
+    storeScratchToSlot(state.origin.slot, state.patch.name, { writeToSynth }),
+  onOpenStoreTo: openStoreToDialog,
+  onSaveGroupToDisk: () => groupFileIO.save(false),
+  onStoreUnsyncedToSynth: () =>
+    storeWholeGroupToPro800(state.workingBank.groupId, { onlyUnsynced: true }),
+});
 
 // ==================== USER PARAMETER EDITS ====================
 function onParamUserEdit(key, value, { keepStash = false, forceFull = false } = {}) {
@@ -793,7 +818,13 @@ function requestFirmwareVersion() {
 }
 
 // ==================== STORE TO PRO-800 RAM ====================
-function storeScratchToSlot(slot, newName) {
+function markBankModified(dirtyOnDisk = true) {
+  saveWorkingBank(state.workingBank);
+  if (dirtyOnDisk) state.fileDirty = true;
+  groupFileIO.updateStatus();
+}
+
+function storeScratchToSlot(slot, newName, { writeToSynth = true } = {}) {
   const targetSlot = Math.max(0, Math.min(MAX_USER_SLOT, Math.round(Number(slot) || 0)));
   const code = formatSlotCode(targetSlot);
   const rawName = (newName ?? state.patch.name ?? '').trim().slice(0, 40);
@@ -805,26 +836,33 @@ function storeScratchToSlot(slot, newName) {
   state.patch.name = cleanName;
   el.patchNameInput.value = cleanName;
 
+  const groupIdx = findGroupSlotIndex(targetSlot);
+  const shouldWriteHw = writeToSynth || groupIdx < 0;
+
   let hwStored = false;
-  if (state.midiOut) {
+  if (shouldWriteHw && state.midiOut) {
     const sysex = encodePatchSysEx(patchForHw, targetSlot);
     hwStored = sendRawMidi(sysex, `Store Patch -> ${code} "${normalizeHardwareName(patchForHw.name)}"`);
   }
 
   // Update sidebar if targetSlot falls inside the active working group
-  const groupIdx = findGroupSlotIndex(targetSlot);
   if (groupIdx >= 0) {
+    const prevSlot = state.workingBank.slots[groupIdx];
+    const now = new Date().toISOString();
     state.workingBank.slots[groupIdx] = markingEmpty
-      ? { ...createEmptySlot(null), synced: hwStored }
+      ? { ...createEmptySlot(null), synced: hwStored, diskSynced: false, synthNeedsClear: !hwStored }
       : {
           name: cleanName,
-          notes: state.workingBank.slots[groupIdx]?.notes || '',
+          notes: prevSlot?.notes || '',
+          created: prevSlot?.created && !prevSlot.empty ? prevSlot.created : now,
+          updated: now,
           patch: clonePatch(state.patch),
           empty: false,
           synced: hwStored,
+          diskSynced: false,
+          synthNeedsClear: false,
         };
-    saveWorkingBank(state.workingBank);
-    groupFileIO.markDirty();
+    markBankModified(true);
   }
 
   state.comparingOriginal = false;
@@ -843,17 +881,46 @@ function storeScratchToSlot(slot, newName) {
   if (markingEmpty) {
     setActionStatus(
       hwStored
-        ? `Marked Pro-800 ${code} as /empty`
-        : `Cleared group slot ${code} (connect MIDI Out to store /empty on Pro-800)`,
+        ? `Marked Pro-800 slot ${code} as /empty`
+        : `Cleared Group slot ${code} (Pro-800 slot unchanged)`,
       'ok'
     );
   } else {
     setActionStatus(
       hwStored
-        ? `Stored "${cleanName}" to Pro-800 ${code}`
-        : `Saved "${cleanName}" to group slot ${code} (connect MIDI Out to store on Pro-800)`,
+        ? `Stored "${cleanName}" to Pro-800 slot ${code}${groupIdx >= 0 ? ' & Group slot' : ''}`
+        : shouldWriteHw
+          ? `Saved "${cleanName}" in Group slot ${code} (offline — Pro-800 slot unchanged)`
+          : `Saved "${cleanName}" in Group slot ${code} (Pro-800 slot unchanged)`,
       'ok'
     );
+  }
+  return true;
+}
+
+function storeSingleSlotToSynth(slotIdx) {
+  const g = getGroupInfo(state.workingBank.groupId);
+  if (slotIdx < 0 || slotIdx >= g.count) return;
+  const addr = slotToHardwareAddress(g.id, slotIdx);
+  const activeIdx = isWritableOrigin() ? findGroupSlotIndex(state.origin.slot) : -1;
+  if (slotIdx === activeIdx && state.scratchDirty) {
+    if (!ensureMidiOut()) return;
+    storeScratchToSlot(addr.fullSlot, state.patch.name, { writeToSynth: true });
+    return;
+  }
+  const slot = state.workingBank.slots[slotIdx];
+  if (!slot || (slot.empty && !slot.synthNeedsClear)) return;
+  if (!ensureMidiOut()) return;
+  const patchToSend = clonePatch(slot.patch);
+  patchToSend.name = slot.empty ? EMPTY_SENTINEL_NAME : (slot.name || patchToSend.name);
+  const sysex = encodePatchSysEx(patchToSend, addr.fullSlot);
+  const label = slot.empty ? 'empty patch (/empty)' : `"${slot.name || addr.code}"`;
+  if (sendRawMidi(sysex, `Store Patch -> ${addr.code} "${normalizeHardwareName(patchToSend.name)}"`)) {
+    slot.synced = true;
+    slot.synthNeedsClear = false;
+    saveWorkingBank(state.workingBank);
+    renderBankSidebar();
+    setActionStatus(`Stored ${label} to Pro-800 slot ${addr.code}`, 'ok');
   }
 }
 
@@ -867,6 +934,10 @@ function openStoreToDialog() {
     el.storeBankSelect.value = String(bank);
     populateStorePatchOptions(bank, patchNum);
     el.storeNameInput.value = state.patch.name || '';
+    if (el.storeAlsoSynth) el.storeAlsoSynth.checked = state.alsoStoreToSynth;
+    if (el.btnStoreSubmit) {
+      el.btnStoreSubmit.textContent = state.alsoStoreToSynth ? 'Store Patch' : 'Save in Group';
+    }
     el.storeDialog.showModal();
     el.storeNameInput.focus();
     el.storeNameInput.select();
@@ -1125,112 +1196,11 @@ function handleMidiMessage(event) {
 }
 
 // ==================== BANK SIDEBAR UI ====================
-function renderBankSidebar() {
-  const bank = state.workingBank;
-  if (!bank) return;
-
-  const g = getGroupInfo(bank.groupId);
-  el.bankEyebrow.textContent = `PATCH GROUP (${g.count} SLOTS)`;
-  if (document.activeElement !== el.bankNameInput) {
-    el.bankNameInput.value = bank.name || '';
-  }
-  el.ramGroupSelect.value = String(bank.groupId);
-  el.bankSlotCount.textContent = `${countPopulatedSlots(bank)} / ${g.count}`;
-  el.archiveCount.textContent = String(state.archives.length);
-  el.btnPasteSlot.disabled = !state.copiedSlot;
-
-  const activeGroupIdx = isWritableOrigin() ? findGroupSlotIndex(state.origin.slot) : -1;
-  el.btnClearSlot.disabled = activeGroupIdx < 0;
-
-  el.bankSlotList.innerHTML = '';
-
-  for (let i = 0; i < g.count; i++) {
-    const slot = bank.slots[i];
-    const addr = slotToHardwareAddress(bank.groupId, i);
-    const isOrigin = i === activeGroupIdx;
-
-    const row = document.createElement('div');
-    row.className = `bank-slot-row${isOrigin ? ' active' : ''}${slot.empty ? ' empty' : ''}`;
-    row.role = 'option';
-    row.setAttribute('aria-selected', String(isOrigin));
-    row.draggable = true;
-    row.dataset.slotIndex = String(i);
-    row.title = `Pro-800 ${addr.code} — Click to load into Scratch, double-click to rename, drag to swap`;
-
-    const numEl = document.createElement('span');
-    numEl.className = 'slot-num';
-    numEl.textContent = addr.code;
-
-    const nameEl = document.createElement('span');
-    nameEl.className = 'slot-name';
-    nameEl.textContent = slot.empty ? '— Empty —' : slot.name || `Patch ${addr.code}`;
-
-    const metaEl = document.createElement('span');
-    metaEl.className = 'slot-meta';
-
-    const renameBtn = document.createElement('button');
-    renameBtn.type = 'button';
-    renameBtn.className = 'slot-rename-btn';
-    renameBtn.title = 'Rename slot';
-    renameBtn.textContent = '✎';
-    renameBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      startInlineSlotRename(i, nameEl);
-    });
-
-    const dot = document.createElement('span');
-    dot.className = 'slot-dot';
-    if (isOrigin && state.scratchDirty) {
-      dot.classList.add('modified');
-      dot.title = 'Scratch has unsaved edits relative to this slot';
-    } else if (slot.synced) {
-      dot.classList.add('synced');
-      dot.title = 'In sync with Pro-800';
-    } else if (!slot.empty) {
-      dot.classList.add('modified');
-      dot.title = 'Not yet stored to Pro-800';
-    }
-
-    metaEl.append(renameBtn, dot);
-    row.append(numEl, nameEl, metaEl);
-
-    row.addEventListener('click', () => {
-      if (row.querySelector('input')) return;
-      selectSidebarSlot(i);
-    });
-
-    row.addEventListener('dblclick', (e) => {
-      e.stopPropagation();
-      startInlineSlotRename(i, nameEl);
-    });
-
-    row.addEventListener('dragstart', (e) => {
-      e.dataTransfer.effectAllowed = 'move';
-      e.dataTransfer.setData('text/plain', String(i));
-    });
-    row.addEventListener('dragover', (e) => {
-      e.preventDefault();
-      row.classList.add('drag-over');
-    });
-    row.addEventListener('dragleave', () => row.classList.remove('drag-over'));
-    row.addEventListener('drop', (e) => {
-      e.preventDefault();
-      row.classList.remove('drag-over');
-      const fromIdx = Number(e.dataTransfer.getData('text/plain'));
-      if (Number.isInteger(fromIdx) && fromIdx !== i && fromIdx >= 0 && fromIdx < g.count) {
-        swapSidebarSlots(fromIdx, i);
-      }
-    });
-
-    el.bankSlotList.appendChild(row);
-  }
-}
-
-async function selectSidebarSlot(idx) {
+async function selectSidebarSlot(idx, { skipConfirm = false, sendToSynth = true } = {}) {
   const g = getGroupInfo(state.workingBank.groupId);
   if (idx < 0 || idx >= g.count) return;
   const addr = slotToHardwareAddress(state.workingBank.groupId, idx);
-  if (!(await confirmDiscardOrStore(`load ${addr.code}`))) return;
+  if (!skipConfirm && !(await confirmDiscardOrStore(`load ${addr.code}`))) return;
 
   const slot = state.workingBank.slots[idx];
   const patch = clonePatch(slot.patch);
@@ -1241,82 +1211,131 @@ async function selectSidebarSlot(idx) {
     patch,
     { kind: 'ram', slot: addr.fullSlot, label: `${addr.code} · ${displayName}` },
     {
-      sendToSynth: true,
+      sendToSynth,
       statusMsg: `Loaded ${addr.code} "${displayName}" into Scratch & D99`,
     }
   );
 }
 
-function startInlineSlotRename(idx, nameEl) {
-  const slot = state.workingBank.slots[idx];
-  const addr = slotToHardwareAddress(state.workingBank.groupId, idx);
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.className = 'slot-name-input';
-  input.maxLength = 40;
-  input.value = slot.name || '';
-  input.placeholder = `Patch ${addr.code}`;
-  nameEl.replaceWith(input);
-  input.focus();
-  input.select();
-
-  let done = false;
-  const commit = (save) => {
-    if (done) return;
-    done = true;
-    if (save) {
-      const val = input.value.trim().slice(0, 40);
-      if (isEmptySentinelName(val)) {
-        state.workingBank.slots[idx] = createEmptySlot(null);
-      } else {
-        slot.name = val;
-        slot.patch.name = val;
-        if (val) slot.empty = false;
-        slot.synced = false;
-      }
-      saveWorkingBank(state.workingBank);
-      groupFileIO.markDirty();
-
-      if (isWritableOrigin() && state.origin.slot === addr.fullSlot) {
-        const isNowEmpty = state.workingBank.slots[idx].empty;
-        state.origin.label = isNowEmpty
-          ? `${addr.code} · (Empty)`
-          : `${addr.code} · ${val || `Patch ${addr.code}`}`;
-        if (!state.scratchDirty) {
-          state.patch.name = isNowEmpty ? '' : val;
-          state.cleanPatch.name = isNowEmpty ? '' : val;
-          persistScratch();
-        }
-        refreshToolbarAndOrigin();
-      }
-    }
-    renderBankSidebar();
-  };
-
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      commit(true);
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      commit(false);
-    }
-  });
-  input.addEventListener('blur', () => commit(true));
-}
-
 function swapSidebarSlots(a, b) {
   const tmp = state.workingBank.slots[a];
+  const hadNonEmpty = !tmp.empty || !state.workingBank.slots[b].empty;
+  const now = new Date().toISOString();
   state.workingBank.slots[a] = state.workingBank.slots[b];
   state.workingBank.slots[b] = tmp;
   state.workingBank.slots[a].synced = false;
   state.workingBank.slots[b].synced = false;
-  saveWorkingBank(state.workingBank);
-  groupFileIO.markDirty();
+  state.workingBank.slots[a].diskSynced = false;
+  state.workingBank.slots[b].diskSynced = false;
+  state.workingBank.slots[a].synthNeedsClear = Boolean(hadNonEmpty && state.workingBank.slots[a].empty);
+  state.workingBank.slots[b].synthNeedsClear = Boolean(hadNonEmpty && state.workingBank.slots[b].empty);
+  if (!state.workingBank.slots[a].empty) state.workingBank.slots[a].updated = now;
+  if (!state.workingBank.slots[b].empty) state.workingBank.slots[b].updated = now;
+  markBankModified(true);
   renderBankSidebar();
   const addrA = slotToHardwareAddress(state.workingBank.groupId, a).code;
   const addrB = slotToHardwareAddress(state.workingBank.groupId, b).code;
   setActionStatus(`Swapped ${addrA} ↔ ${addrB} (not yet stored to Pro-800)`);
+}
+
+const groupSidebar = createGroupSidebar({
+  synthName: 'Pro-800',
+  elements: el,
+  state,
+  getWorkingBank: () => state.workingBank,
+  getRangeInfo: (bank) => getGroupInfo(bank.groupId),
+  getSlotEntries: (bank) => {
+    const g = getGroupInfo(bank.groupId);
+    return bank.slots.slice(0, g.count).map((slot, i) => {
+      const addr = slotToHardwareAddress(bank.groupId, i);
+      return {
+        key: i,
+        numText: addr.code,
+        code: addr.code,
+        slot,
+        empty: Boolean(slot.empty),
+        synced: Boolean(slot.synced),
+        diskSynced: Boolean(slot.diskSynced),
+        nameText: slot.empty ? '— empty —' : slot.name || `Patch ${addr.code}`,
+      };
+    });
+  },
+  getActiveSlotKey: () => {
+    const idx = isWritableOrigin() ? findGroupSlotIndex(state.origin.slot) : -1;
+    return idx >= 0 ? idx : null;
+  },
+  onUpdateFileStatus: () => groupFileIO.updateStatus(),
+  onPopulateBrowserDest: () => populateBrowserDestOptions(),
+  onSelectSlot: (i) => selectSidebarSlot(i),
+  onSaveScratchToSlot: (i) => {
+    const addr = slotToHardwareAddress(state.workingBank.groupId, i);
+    storeScratchToSlot(addr.fullSlot, state.patch.name, { writeToSynth: false });
+  },
+  onStoreSlotToSynth: (i) => storeSingleSlotToSynth(i),
+  onCommitRename: (idx, val) => {
+    const slot = state.workingBank.slots[idx];
+    const addr = slotToHardwareAddress(state.workingBank.groupId, idx);
+    const now = new Date().toISOString();
+    if (isEmptySentinelName(val)) {
+      const blank = createEmptySlot(null);
+      blank.synthNeedsClear = true;
+      state.workingBank.slots[idx] = blank;
+    } else {
+      slot.name = val;
+      slot.patch.name = val;
+      if (val) {
+        if (!slot.created || slot.empty) slot.created = now;
+        slot.empty = false;
+      }
+      slot.updated = now;
+      slot.synced = false;
+      slot.diskSynced = false;
+      slot.synthNeedsClear = false;
+    }
+    markBankModified(true);
+
+    if (isWritableOrigin() && state.origin.slot === addr.fullSlot) {
+      const isNowEmpty = state.workingBank.slots[idx].empty;
+      state.origin.label = isNowEmpty
+        ? `${addr.code} · (Empty)`
+        : `${addr.code} · ${val || `Patch ${addr.code}`}`;
+      if (!state.scratchDirty) {
+        state.patch.name = isNowEmpty ? '' : val;
+        state.cleanPatch.name = isNowEmpty ? '' : val;
+        persistScratch();
+      }
+      refreshToolbarAndOrigin();
+    }
+  },
+  onSwapSlots: swapSidebarSlots,
+  confirmClearSlot,
+  onClearSlot: (idx, entry) => {
+    const blank = createEmptySlot(null);
+    blank.synthNeedsClear = true;
+    state.workingBank.slots[idx] = blank;
+    markBankModified(true);
+    renderBankSidebar();
+    setActionStatus(`Cleared Group slot ${entry.code} (click red synth dot or Store → Synth to store /empty on Pro-800)`);
+  },
+  onFilenameInput: (nextVal) => {
+    state.workingBank.name = nextVal;
+    if (state.activeFileName && nextVal.trim() !== state.activeFileName) {
+      state.lastDirHandle = state.activeFileHandle || state.lastDirHandle;
+      state.activeFileHandle = null;
+      state.activeFileName = '';
+      saveRememberedFileHandle(null);
+    }
+    markBankModified(true);
+  },
+  onFilenameEnter: () => groupFileIO.save(false),
+});
+
+function renderBankSidebar() {
+  const bank = state.workingBank;
+  if (!bank) return;
+  const g = getGroupInfo(bank.groupId);
+  el.bankEyebrow.textContent = `PATCH GROUP (${g.count} SLOTS)`;
+  groupSidebar.render();
 }
 
 // ==================== STORE / FETCH FULL BANK GROUP ====================
@@ -1324,55 +1343,75 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-function setBankProgress(visible, pct = 0, text = '') {
-  el.bankProgress.classList.toggle('hidden', !visible);
-  el.bankProgressBar.style.width = `${pct}%`;
-  el.bankProgressText.textContent = text;
+function setBankProgress(active, pct = 0, text = '', mode = 'store') {
+  groupSidebar.setTransferProgress(active, pct, text, { mode });
 }
 
-async function storeWholeGroupToPro800() {
+async function storeWholeGroupToPro800(destGroupId = state.workingBank.groupId, { onlyUnsynced = false } = {}) {
   if (state.bankTransferActive) {
     state.bankTransferCancel = true;
     return;
   }
   if (!ensureMidiOut()) return;
 
-  const g = getGroupInfo(state.workingBank.groupId);
-  state.bankTransferActive = true;
+  const g = getGroupInfo(destGroupId);
+  const sameRange = destGroupId === state.workingBank.groupId;
+  const indices = [];
+  for (let i = 0; i < g.count; i++) {
+    const slot = state.workingBank.slots[i];
+    if (onlyUnsynced) {
+      if (slot && ((!slot.empty && (!sameRange || !slot.synced)) || (slot.empty && slot.synthNeedsClear))) {
+        indices.push(i);
+      }
+    } else {
+      indices.push(i);
+    }
+  }
+  if (indices.length === 0) {
+    setActionStatus(`All slots in ${g.label} are already synced`, 'ok');
+    return;
+  }
+
   state.bankTransferCancel = false;
-  el.btnSendBank.textContent = 'Cancel';
-  el.btnFetchBank.disabled = true;
+  setBankProgress(true, 0, `Storing ${g.label}…`, 'store');
 
   let sent = 0;
   try {
-    for (let i = 0; i < g.count; i++) {
+    for (const i of indices) {
       if (state.bankTransferCancel) break;
       const addr = slotToHardwareAddress(g.id, i);
       const slot = state.workingBank.slots[i];
       const patchToSend = clonePatch(slot.patch);
       patchToSend.name = slot.empty ? EMPTY_SENTINEL_NAME : (slot.name || patchToSend.name);
-      setBankProgress(true, ((i + 1) / g.count) * 100, `Storing ${addr.code} (${i + 1}/${g.count})…`);
+      sent++;
+      setBankProgress(
+        true,
+        Math.round((sent / indices.length) * 100),
+        `Storing ${addr.code} (${sent}/${indices.length})…`,
+        'store'
+      );
 
       const sysex = encodePatchSysEx(patchToSend, addr.fullSlot);
       if (!sendRawMidi(sysex, `Group Store -> ${addr.code}${slot.empty ? ' (/empty)' : ''}`)) break;
-      slot.synced = true;
-      sent++;
+      if (sameRange) {
+        slot.synced = true;
+        slot.synthNeedsClear = false;
+      }
       await sleep(75);
     }
-    saveWorkingBank(state.workingBank);
-    renderBankSidebar();
+    if (sameRange) {
+      saveWorkingBank(state.workingBank);
+      renderBankSidebar();
+    }
     setActionStatus(
       state.bankTransferCancel
-        ? `Group store cancelled after ${sent}/${g.count} patches`
-        : `Stored ${sent} patches to Pro-800 ${g.label}`,
+        ? `Group store cancelled after ${sent}/${indices.length} patches`
+        : `Stored ${sent} patch${sent === 1 ? '' : 'es'} to Pro-800 ${g.label}`,
       state.bankTransferCancel ? '' : 'ok'
     );
   } finally {
-    state.bankTransferActive = false;
     state.bankTransferCancel = false;
-    el.btnSendBank.textContent = 'Store Group';
-    el.btnFetchBank.disabled = false;
-    setBankProgress(false);
+    setBankProgress(false, 0, '', 'store');
   }
 }
 
@@ -1390,7 +1429,7 @@ function waitForBankPatch(timeoutMs = 1500) {
   });
 }
 
-async function fetchWholeGroupFromPro800() {
+async function fetchWholeGroupFromPro800({ skipGuard = false } = {}) {
   if (state.bankTransferActive) {
     state.bankTransferCancel = true;
     return;
@@ -1402,18 +1441,23 @@ async function fetchWholeGroupFromPro800() {
   }
 
   const g = getGroupInfo(state.workingBank.groupId);
-  state.bankTransferActive = true;
+  if (!skipGuard) {
+    if (!(await confirmDiscardOrStore(`fetch ${g.label} from Pro-800`))) return;
+    if (!(await guardUnsavedGroup(`fetch ${g.label} from Pro-800`))) return;
+    groupFileIO.unlink(false);
+  }
+
   state.bankTransferCancel = false;
-  el.btnFetchBank.textContent = 'Cancel';
-  el.btnSendBank.disabled = true;
+  setBankProgress(true, 0, `Fetching ${g.label}…`, 'fetch');
 
   let fetched = 0;
   let emptyCount = 0;
+  const now = new Date().toISOString();
   try {
     for (let i = 0; i < g.count; i++) {
       if (state.bankTransferCancel) break;
       const addr = slotToHardwareAddress(g.id, i);
-      setBankProgress(true, ((i + 1) / g.count) * 100, `Fetching ${addr.code} (${i + 1}/${g.count})…`);
+      setBankProgress(true, Math.round(((i + 1) / g.count) * 100), `Fetching ${addr.code} (${i + 1}/${g.count})…`, 'fetch');
 
       const waitPromise = waitForBankPatch(1500);
       sendRawMidi(encodeRequestPatch(addr.fullSlot), `Group Fetch Req ${addr.code}`);
@@ -1421,18 +1465,23 @@ async function fetchWholeGroupFromPro800() {
       if (reply?.empty || isEmptySentinelName(reply?.patch?.name)) {
         const blank = createEmptySlot(null);
         blank.synced = true;
+        blank.diskSynced = false;
         state.workingBank.slots[i] = blank;
         emptyCount++;
       } else if (reply) {
-        const existingName = state.workingBank.slots[i]?.name || '';
+        const prevSlot = state.workingBank.slots[i];
+        const existingName = prevSlot?.name || '';
         const resolvedName = reply.patch.name || existingName || `Patch ${addr.code}`;
         reply.patch.name = resolvedName;
         state.workingBank.slots[i] = {
           name: resolvedName,
-          notes: '',
+          notes: prevSlot?.notes || '',
+          created: prevSlot?.created && !prevSlot.empty ? prevSlot.created : now,
+          updated: now,
           patch: reply.patch,
           empty: false,
           synced: true,
+          diskSynced: false,
         };
         fetched++;
       }
@@ -1442,7 +1491,15 @@ async function fetchWholeGroupFromPro800() {
     if (fetched > 0 || emptyCount > 0) {
       saveWorkingBank(state.workingBank);
       groupFileIO.markClean();
-      renderBankSidebar();
+      const activeIdx = isWritableOrigin() ? findGroupSlotIndex(state.origin.slot) : -1;
+      const firstPopulated = state.workingBank.slots.slice(0, g.count).findIndex((s) => !s.empty);
+      const reloadIdx =
+        activeIdx >= 0 && !state.workingBank.slots[activeIdx].empty
+          ? activeIdx
+          : firstPopulated >= 0
+            ? firstPopulated
+            : 0;
+      await selectSidebarSlot(reloadIdx, { skipConfirm: true, sendToSynth: true });
       if (fetched === 0) {
         setActionStatus(`All ${emptyCount} slots in ${g.label} are empty on Pro-800`, 'ok');
       } else if (emptyCount > 0) {
@@ -1455,19 +1512,32 @@ async function fetchWholeGroupFromPro800() {
     }
   } finally {
     state.bankFetchResolver = null;
-    state.bankTransferActive = false;
     state.bankTransferCancel = false;
-    el.btnFetchBank.textContent = 'Fetch Group';
-    el.btnSendBank.disabled = false;
-    setBankProgress(false);
+    setBankProgress(false, 0, '', 'fetch');
   }
 }
 
 // ==================== BANK FILE OPEN / SAVE / EXPORT ====================
+function loadBankIntoWorkspace(bank, fileHandle = null, fileName = '') {
+  state.workingBank = bank;
+  state.activeFileHandle = fileHandle;
+  state.activeFileName = fileName;
+  state.fileDirty = false;
+  saveWorkingBank(bank);
+  saveRememberedFileHandle(fileHandle);
+  populateBrowserDestOptions();
+
+  const g = getGroupInfo(bank.groupId);
+  const firstPopulated = bank.slots.slice(0, g.count).findIndex((s) => !s.empty);
+  selectSidebarSlot(firstPopulated >= 0 ? firstPopulated : 0, { skipConfirm: true, sendToSynth: false });
+}
+
 const groupFileIO = createGroupFileIO({
-  elements: el,
+  elements: { ...el, docDot: el.bankDocDot, docNameInput: el.bankNameInput },
   state,
-  fileSuffix: '.pro800bank.json',
+  fileSuffix: '.json',
+  getSuggestedFilename: (bank) =>
+    suggestGroupFilename('pro800', bank, getGroupInfo(bank?.groupId ?? 0), sanitizeFilename),
   syxInvalidMessage: 'No valid Pro-800 SysEx patches found in file',
   getWorkingBank: () => state.workingBank,
   serializeBankJson,
@@ -1477,7 +1547,7 @@ const groupFileIO = createGroupFileIO({
   encodeBankSysEx,
   getSyxExportInfo: (bank, sysex) => {
     const g = getGroupInfo(bank.groupId);
-    const filename = `${sanitizeFilename(bank.name)}.syx`;
+    const filename = `${sanitizeFilename(bank.name.replace(/\.json$/i, ''))}.syx`;
     return {
       filename,
       statusMessage: `Exported ${g.count}-patch group (${sysex.length} bytes) as ${filename}`,
@@ -1486,16 +1556,28 @@ const groupFileIO = createGroupFileIO({
   saveRememberedFileHandle,
   loadRememberedFileHandle,
   guardUnsavedChanges: confirmDiscardOrStore,
-  onBankLoaded: (loadedBank) => {
-    state.workingBank = loadedBank;
+  guardUnsavedGroup,
+  beforeSave,
+  onAfterSave: ({ fileName }) => {
+    if (fileName) state.workingBank.name = fileName;
+    for (const s of state.workingBank.slots) {
+      if (s && !s.empty) s.diskSynced = true;
+    }
     saveWorkingBank(state.workingBank);
-    populateBrowserDestOptions();
-    const addr0 = slotToHardwareAddress(state.workingBank.groupId, 0);
-    const slot0 = state.workingBank.slots[0];
-    loadIntoScratch(
-      slot0.patch,
-      { kind: 'ram', slot: addr0.fullSlot, label: `${addr0.code} · ${slot0.name || `Patch ${addr0.code}`}` },
-      { sendToSynth: true, statusMsg: `Opened group "${state.workingBank.name}"` }
+    renderBankSidebar();
+  },
+  onBankLoaded: (loadedBank, { isSyx, fileName, handle }) => {
+    if (!isSyx && fileName) loadedBank.name = fileName;
+    if (handle) state.lastDirHandle = handle;
+    for (const s of loadedBank.slots) {
+      if (s) s.diskSynced = !isSyx && Boolean(handle);
+    }
+    loadBankIntoWorkspace(loadedBank, handle, handle ? fileName : '');
+    setActionStatus(
+      isSyx
+        ? `Loaded ${countPopulatedSlots(loadedBank)} patches from ${fileName} (synth unchanged)`
+        : `Opened group "${loadedBank.name}" from ${fileName} (synth unchanged)`,
+      'ok'
     );
   },
   setActionStatus,
@@ -1505,7 +1587,7 @@ const groupFileIO = createGroupFileIO({
 const archiveBrowser = createArchiveBrowser({
   elements: el,
   defaultGroupLabel: 'Pro-800 Group',
-  backupFileSuffix: '.pro800bank.json',
+  backupFileSuffix: '.json',
   syxInvalidMessage: 'No valid Pro-800 SysEx patches in selected file',
   auditionTooltip: 'Send directly to Pro-800 live slot D99 without modifying your working bank',
   getWorkingBank: () => state.workingBank,
@@ -1522,7 +1604,7 @@ const archiveBrowser = createArchiveBrowser({
       out.push({
         key: i,
         numText: addr.code,
-        nameText: slot.empty ? '— Empty —' : slot.name || `Patch ${addr.code}`,
+        nameText: slot.empty ? '— empty —' : slot.name || `Patch ${addr.code}`,
         empty: Boolean(slot.empty),
         slot,
       });
@@ -1549,31 +1631,15 @@ const archiveBrowser = createArchiveBrowser({
   decodeMultiSysEx,
   bankFromSysExPatches,
   guardUnsavedScratch: confirmDiscardOrStore,
+  confirmReplaceGroup: (name) => guardUnsavedGroup(`load "${name}"`),
+  confirmDeleteArchive,
   onStartFreshGroup: (nextName, archiveName) => {
-    state.workingBank = createEmptyBank(nextName, state.workingBank.groupId);
-    saveWorkingBank(state.workingBank);
-    populateBrowserDestOptions();
-    groupFileIO.unlink(false);
-    const addr0 = slotToHardwareAddress(state.workingBank.groupId, 0);
-    const s0 = state.workingBank.slots[0];
-    loadIntoScratch(
-      s0.patch,
-      { kind: 'ram', slot: addr0.fullSlot, label: `${addr0.code} · ${s0.name}` },
-      { sendToSynth: true, statusMsg: `Archived "${archiveName}" and started fresh "${nextName}"` }
-    );
+    loadBankIntoWorkspace(createEmptyBank(nextName, state.workingBank.groupId), null, '');
+    setActionStatus(`Archived "${archiveName}" and started fresh "${nextName}"`, 'ok');
   },
   onLoadWholeGroup: (cloned) => {
-    state.workingBank = cloned;
-    saveWorkingBank(state.workingBank);
-    populateBrowserDestOptions();
-    groupFileIO.unlink(true);
-    const addr0 = slotToHardwareAddress(state.workingBank.groupId, 0);
-    const s0 = state.workingBank.slots[0];
-    loadIntoScratch(
-      s0.patch,
-      { kind: 'ram', slot: addr0.fullSlot, label: `${addr0.code} · ${s0.name || `Patch ${addr0.code}`}` },
-      { sendToSynth: true, statusMsg: `Loaded group "${state.workingBank.name}"` }
-    );
+    loadBankIntoWorkspace(cloned, null, '');
+    setActionStatus(`Loaded group "${state.workingBank.name}" into workspace`, 'ok');
   },
   onAuditionSlot: ({ numText, slot }) => {
     if (!ensureMidiOut()) return;
@@ -1585,18 +1651,21 @@ const archiveBrowser = createArchiveBrowser({
     const destAddr = slotToHardwareAddress(state.workingBank.groupId, destIdx);
     const cloned = clonePatch(slot.patch);
     const label = slot.name || `Patch ${numText}`;
+    const now = new Date().toISOString();
     cloned.name = label;
     state.workingBank.slots[destIdx] = {
       name: label,
       notes: slot.notes || '',
+      created: slot.created || now,
+      updated: now,
       patch: cloned,
       empty: false,
       synced: false,
+      diskSynced: false,
     };
-    saveWorkingBank(state.workingBank);
-    groupFileIO.markDirty();
+    markBankModified(true);
     renderBankSidebar();
-    setActionStatus(`Pulled "${label}" into group slot ${destAddr.code}`, 'ok');
+    setActionStatus(`Pulled "${label}" into Group slot ${destAddr.code}`, 'ok');
     const curG = getGroupInfo(state.workingBank.groupId);
     return destIdx + 1 < curG.count ? String(destIdx + 1) : null;
   },
@@ -1702,6 +1771,7 @@ function bindEvents() {
   el.midiChannel.addEventListener('change', () => {
     kbdController.releaseAll(false);
     state.channel = Number(el.midiChannel.value) || 1;
+    el.midiChannel.blur();
     savePrefs();
     setActionStatus(`MIDI Channel set to ${state.channel}`);
   });
@@ -1816,15 +1886,12 @@ function bindEvents() {
   });
 
   // Sidebar Bank Controls
-  el.bankNameInput.addEventListener('input', () => {
-    state.workingBank.name = el.bankNameInput.value;
-    saveWorkingBank(state.workingBank);
-    groupFileIO.markDirty();
-  });
+  groupSidebar.bind();
 
   el.ramGroupSelect.addEventListener('change', async () => {
     const prevId = state.workingBank.groupId;
     const nextGroup = getGroupInfo(el.ramGroupSelect.value);
+    el.ramGroupSelect.blur();
     if (nextGroup.id === prevId) return;
     if (state.bankTransferActive) {
       el.ramGroupSelect.value = String(prevId);
@@ -1836,32 +1903,13 @@ function bindEvents() {
       return;
     }
 
-    if (state.fileDirty) {
-      const curGroup = getGroupInfo(prevId);
-      const choice = await promptUnsaved({
-        title: 'Unsaved Patch Group Changes',
-        message: `Patch group "${state.workingBank.name}" (${curGroup.label}) has unsaved local edits. What would you like to do before you switch to ${nextGroup.label}?`,
-        primaryLabel: state.midiOut ? 'Store Group' : null,
-        secondaryLabel: 'Save to Disk…',
-        discardLabel: 'Discard Changes',
-      });
-      if (choice === 'cancel') {
-        el.ramGroupSelect.value = String(prevId);
-        return;
-      }
-      if (choice === 'store-origin') {
-        await storeWholeGroupToPro800();
-      } else if (choice === 'store-as') {
-        const saved = await groupFileIO.save(false);
-        if (!saved) {
-          el.ramGroupSelect.value = String(prevId);
-          return;
-        }
-      }
+    if (!(await guardUnsavedGroup(`switch to ${nextGroup.label}`))) {
+      el.ramGroupSelect.value = String(prevId);
+      return;
     }
 
     // Clear previous group's phantom names immediately and switch to new range
-    const fresh = createEmptyBank(nextGroup.label, nextGroup.id);
+    const fresh = createEmptyBank('', nextGroup.id);
     for (let i = 0; i < fresh.slots.length; i++) {
       fresh.slots[i] = createEmptySlot(null);
     }
@@ -1872,7 +1920,7 @@ function bindEvents() {
     renderBankSidebar();
 
     if (state.midiIn && state.midiOut) {
-      await fetchWholeGroupFromPro800();
+      await fetchWholeGroupFromPro800({ skipGuard: true });
     } else {
       setActionStatus(`Switched to ${nextGroup.label} (connect MIDI In & Out to fetch)`);
     }
@@ -1887,7 +1935,7 @@ function bindEvents() {
     }
     storeWholeGroupToPro800();
   });
-  el.btnFetchBank.addEventListener('click', fetchWholeGroupFromPro800);
+  el.btnFetchBank.addEventListener('click', () => fetchWholeGroupFromPro800());
 
   el.btnStoreGroupCancel.addEventListener('click', () => el.storeGroupDialog.close());
   el.storeGroupForm.addEventListener('submit', (e) => {
@@ -1898,18 +1946,8 @@ function bindEvents() {
     saveWorkingBank(state.workingBank);
     populateBrowserDestOptions();
     renderBankSidebar();
-    storeWholeGroupToPro800();
+    storeWholeGroupToPro800(targetGroup.id);
   });
-
-  // Live Option/Alt preview on Store Group button
-  const updateAltStoreLabel = (altDown) => {
-    if (!state.bankTransferActive) {
-      el.btnSendBank.textContent = altDown ? 'Store Group To…' : 'Store Group';
-    }
-  };
-  window.addEventListener('keydown', (e) => { if (e.key === 'Alt') updateAltStoreLabel(true); });
-  window.addEventListener('keyup', (e) => { if (e.key === 'Alt') updateAltStoreLabel(false); });
-  window.addEventListener('blur', () => updateAltStoreLabel(false));
 
   el.btnCopySlot.addEventListener('click', () => {
     state.copiedSlot = {
@@ -1930,23 +1968,17 @@ function bindEvents() {
     );
   });
 
-  el.btnClearSlot.addEventListener('click', () => {
-    const activeIdx = isWritableOrigin() ? findGroupSlotIndex(state.origin.slot) : -1;
-    if (activeIdx < 0) return;
-    const addr = slotToHardwareAddress(state.workingBank.groupId, activeIdx);
-    state.workingBank.slots[activeIdx] = createEmptySlot(null);
-    saveWorkingBank(state.workingBank);
-    groupFileIO.markDirty();
-    renderBankSidebar();
-    setActionStatus(`Cleared slot ${addr.code} (Store Group will mark it /empty on Pro-800)`);
-  });
-
   groupFileIO.bind();
   archiveBrowser.bind();
 
   // Store To… Dialog
   el.storeBankSelect.addEventListener('change', () => {
     populateStorePatchOptions(Number(el.storeBankSelect.value), Number(el.storePatchSelect.value));
+  });
+  el.storeAlsoSynth?.addEventListener('change', () => {
+    if (el.btnStoreSubmit) {
+      el.btnStoreSubmit.textContent = el.storeAlsoSynth.checked ? 'Store Patch' : 'Save in Group';
+    }
   });
   el.btnStoreCancel.addEventListener('click', () => closeStoreToDialog(false));
   el.storeDialog.addEventListener('cancel', (e) => {
@@ -1958,7 +1990,10 @@ function bindEvents() {
     const bank = Number(el.storeBankSelect.value) || 0;
     const patchNum = Number(el.storePatchSelect.value) || 0;
     const targetSlot = Math.min(MAX_USER_SLOT, bankPatchToSlot(bank, patchNum));
-    storeScratchToSlot(targetSlot, el.storeNameInput.value);
+    const writeToSynth = el.storeAlsoSynth ? el.storeAlsoSynth.checked : true;
+    state.alsoStoreToSynth = writeToSynth;
+    savePrefs();
+    storeScratchToSlot(targetSlot, el.storeNameInput.value, { writeToSynth });
     closeStoreToDialog(true);
   });
 
@@ -2003,8 +2038,6 @@ async function boot() {
   populateStaticSelects();
   paramControls.build();
 
-  promptUnsaved = createUnsavedDialog(el.unsavedDialog);
-
   const prefs = loadPrefs();
   if (typeof prefs.channel === 'number' && prefs.channel >= 1 && prefs.channel <= 16) {
     state.channel = prefs.channel;
@@ -2013,6 +2046,7 @@ async function boot() {
   if (typeof prefs.kbdBaseNote === 'number') state.kbdBaseNote = prefs.kbdBaseNote;
   if (typeof prefs.followKnobs === 'boolean') state.followKnobs = prefs.followKnobs;
   if (typeof prefs.sidebarOpen === 'boolean') state.sidebarOpen = prefs.sidebarOpen;
+  if (typeof prefs.alsoStoreToSynth === 'boolean') state.alsoStoreToSynth = prefs.alsoStoreToSynth;
 
   el.midiChannel.value = String(state.channel);
   el.chkKbdPlay.checked = state.kbdPlay;

@@ -65,7 +65,7 @@
           <span class="led-badge ram" id="led-preset-type">USR</span>
         </div>
 
-        <div class="origin-pill" title="Where the current scratch buffer was loaded from (live auditioning uses reserved slot D99; user slots only change when you Store)">
+        <div class="origin-pill" title="Where the current scratch patch was loaded from (uses synth slot D99 for live editing; user slots only change when you Store)">
           <span class="origin-prefix">From</span>
           <span class="origin-label" id="origin-label">A00 · Init 1-Osc Saw</span>
           <span class="origin-dirty hidden" id="origin-dirty">&#9679; Edited</span>
@@ -79,26 +79,25 @@
             class="patch-name-input"
             maxlength="40"
             placeholder="Untitled"
-            title="Patch name (up to 40 chars in group JSON; first 16 ASCII chars stored in Pro-800 FW 1.4.4+ hardware)"
+            title="Patch name (first 16 ASCII chars stored on Pro-800; full name kept in your group file)"
           />
         </div>
 
-        <button id="btn-fetch-from" class="btn btn-secondary" title="Fetch any preset (A00–D99) from Pro-800 into Scratch">
+        <button id="btn-fetch-from" class="btn btn-secondary" title="Fetch any patch (A00–D99) from Pro-800 into the scratch patch">
           Fetch…
         </button>
       </div>
 
       <div class="toolbar-right">
-        <button id="btn-resend" class="btn btn-subtle" title="Re-send the entire 210-byte scratch patch to reserved live slot D99 and select it">
+        <button id="btn-resend" class="btn btn-subtle" title="Re-send the scratch patch to Pro-800 (uses scratch slot D99)">
           Resend
         </button>
 
-        <button id="btn-store-origin" class="btn btn-primary" title="Store scratch buffer back to its source slot on Pro-800 and in the group">
-          <span class="btn-led"></span>
-          <span id="store-origin-label">Store to A00</span>
+        <button id="btn-store-origin" class="btn btn-primary" title="Save scratch patch to Group slot A00 and store to Pro-800 slot A00">
+          <span id="store-origin-label">Store &rarr; A00</span>
         </button>
 
-        <button id="btn-store-to" class="btn btn-secondary" title="Choose any writable user slot (A00–D98; D99 reserved for Scratch)">
+        <button id="btn-store-to" class="btn btn-secondary" title="Choose any writable user slot (A00–D98; D99 is used for the scratch patch)">
           Store To…
         </button>
       </div>
@@ -110,7 +109,7 @@
         <button id="btn-compare-scratch" class="btn btn-mini btn-compare" title="A/B compare your edits against the loaded original patch (locks panel while comparing)" disabled>
           Compare
         </button>
-        <button id="btn-revert-scratch" class="btn btn-mini" title="Discard unsaved scratch edits and revert to the loaded patch" disabled>
+        <button id="btn-revert-scratch" class="btn btn-mini" title="Discard unsaved edits to the scratch patch and revert to the loaded patch" disabled>
           Revert
         </button>
         <button id="btn-test-note" class="btn btn-mini btn-audition" title="Hold or click to play Middle C (C4) on Pro-800">
@@ -126,7 +125,7 @@
           <button id="btn-oct-down" class="btn btn-mini btn-oct" title="Octave down ([)">&#8722;</button>
           <button id="btn-oct-up" class="btn btn-mini btn-oct" title="Octave up (])">+</button>
         </div>
-        <label class="kbd-toggle" id="follow-knobs-label" for="chk-follow-knobs" title="Animate web sliders live when turning physical Pro-800 knobs (requires MIDI CC Tx/TxRx on Pro-800)">
+        <label class="kbd-toggle" id="follow-knobs-label" for="chk-follow-knobs" title="Animate sliders live when turning physical Pro-800 knobs (requires MIDI CC Tx on Pro-800)">
           <input type="checkbox" id="chk-follow-knobs" checked />
           <span class="kbd-led" id="follow-knobs-led"></span>
           <span>Follow Knobs</span>
@@ -143,13 +142,13 @@
         <button id="btn-init-pad" class="btn btn-mini" title="Lush dual-PWM Pad template">
           Init Warm Pad
         </button>
-        <button id="btn-randomize" class="btn btn-mini" title="Generate a musical random patch into Scratch">
+        <button id="btn-randomize" class="btn btn-mini" title="Generate a musical random patch into the scratch patch">
           Randomize
         </button>
-        <button id="btn-import-syx" class="btn btn-mini" title="Import a single or multi-patch Pro-800 .syx file (FW 1.2–1.4.6)">
+        <button id="btn-import-syx" class="btn btn-mini" title="Import a single or multi-patch Pro-800 .syx file into the scratch patch">
           Import .syx
         </button>
-        <button id="btn-export-syx" class="btn btn-mini" title="Download current scratch patch as a 210-byte FW 1.4.4+ .syx file">
+        <button id="btn-export-syx" class="btn btn-mini" title="Download the current scratch patch as a .syx file">
           Export .syx
         </button>
         <input type="file" id="file-import-syx" accept=".syx,.bin,application/octet-stream" class="hidden" />
@@ -169,55 +168,70 @@
             <span class="bank-eyebrow" id="bank-eyebrow">PATCH GROUP (20 SLOTS)</span>
             <span class="bank-count" id="bank-slot-count">3 / 20</span>
           </div>
-          <input
-            type="text"
-            id="bank-name-input"
-            class="bank-name-input"
-            maxlength="48"
-            placeholder="Group name…"
-            aria-label="Working patch group name"
-          />
+          <div class="bank-file-row">
+            <button type="button" class="doc-dot dirty" id="bank-doc-dot" aria-label="Document save status"></button>
+            <input
+              type="text"
+              id="bank-name-input"
+              class="bank-name-input unlinked"
+              maxlength="64"
+              placeholder="pro800-a00-a19.json"
+              aria-label="Group filename"
+            />
+          </div>
           <div class="bank-range-row">
             <label for="ram-group-select">Range</label>
-            <select id="ram-group-select" title="Switch to a Pro-800 range (A00–D98) and fetch its patches"></select>
-          </div>
-          <div class="bank-file-row">
-            <span class="bank-file-pill" id="bank-file-status" title="Disk file linked to this working patch group">
-              Local auto-save
-            </span>
-          </div>
-          <div class="bank-file-row">
-            <span class="bank-file-pill" title="Slot D99 is reserved for live Scratchpad; requires Pro-800 firmware 1.4.4+">
-              FW 1.4.4+ &middot; D99 reserved for Scratch
-            </span>
+            <select id="ram-group-select" title="Switch to a Pro-800 range (A00–D98; D99 reserved for Scratch) and fetch its patches"></select>
           </div>
         </div>
 
         <div class="bank-hw-actions">
           <button id="btn-send-bank" class="btn btn-bank-send" title="Store all slots to the current range on Pro-800 (Option-click to Store Group To… a different range)">
-            Store Group
+            Store &rarr; Synth
           </button>
-          <button id="btn-fetch-bank" class="btn btn-secondary" title="Re-fetch all slots in the current range from Pro-800">
-            Fetch Group
+          <button id="btn-fetch-bank" class="btn btn-secondary" title="Fetch all slots in the current range from Pro-800">
+            Fetch &larr; Synth
           </button>
         </div>
 
-        <div class="bank-progress hidden" id="bank-progress">
+        <div class="bank-synth-strip" id="bank-synth-strip" aria-live="polite">
           <div class="bank-progress-bar" id="bank-progress-bar"></div>
-          <span class="bank-progress-text" id="bank-progress-text">Syncing…</span>
+          <span class="bank-synth-strip-text" id="bank-synth-strip-text">3 not in synth</span>
+          <span class="bank-progress-text hidden" id="bank-progress-text">Syncing…</span>
+        </div>
+
+        <div class="bank-list-header" aria-hidden="true">
+          <span>Slot</span>
+          <span>Patch</span>
+          <div class="bank-list-col-icons">
+            <span class="col-icon" title="Group slot &amp; Disk file (Green = saved to disk · Green+dot = in Group slot, unsaved to disk · Red = click to save Scratch into Group slot)">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+                <rect x="2" y="2.5" width="12" height="8.5" rx="1.2"/>
+                <path d="M5.5 13.5h5M8 11v2.5"/>
+              </svg>
+            </span>
+            <span class="col-icon" title="Pro-800 slot (Green = matches Pro-800 slot · Red = click to store into Pro-800 slot)">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+                <rect x="1.5" y="3" width="13" height="10" rx="1.2"/>
+                <path d="M5.5 3v10M9.5 3v10"/>
+                <rect x="4.3" y="3" width="2.2" height="5.5" fill="currentColor"/>
+                <rect x="8.3" y="3" width="2.2" height="5.5" fill="currentColor"/>
+              </svg>
+            </span>
+          </div>
         </div>
 
         <div class="bank-slot-list" id="bank-slot-list" role="listbox" aria-label="Working Slots"></div>
 
         <div class="bank-slot-tools">
-          <button id="btn-copy-slot" class="btn btn-mini" title="Copy current scratch patch">Copy</button>
-          <button id="btn-paste-slot" class="btn btn-mini" title="Paste copied patch into Scratch" disabled>Paste</button>
+          <button id="btn-copy-slot" class="btn btn-mini" title="Copy the current scratch patch">Copy</button>
+          <button id="btn-paste-slot" class="btn btn-mini" title="Paste copied patch into the scratch patch" disabled>Paste</button>
           <button id="btn-clear-slot" class="btn btn-mini" title="Clear highlighted sidebar slot to empty">Clear</button>
         </div>
 
         <div class="bank-file-actions">
           <div class="bank-action-row">
-            <button id="btn-bank-open" class="btn btn-mini" title="Open a .pro800bank.json or .syx patch group from your music drive">
+            <button id="btn-bank-open" class="btn btn-mini" title="Open a .json or .syx Pro-800 patch group from your music drive">
               Open…
             </button>
             <button id="btn-bank-save" class="btn btn-mini btn-bank-save" title="Save patch group to disk (Cmd/Ctrl+S)">
@@ -460,9 +474,17 @@
         </div>
         <p class="dialog-hint">Requires Pro-800 <strong>Firmware 1.4.4+</strong>. Up to 16 ASCII characters are stored on hardware (full 40-char name is kept in your group JSON). Slot <strong>D99</strong> is reserved for live Scratchpad.</p>
       </div>
-      <div class="modal-footer">
-        <button type="button" id="btn-store-cancel" class="btn btn-subtle">Cancel</button>
-        <button type="submit" class="btn btn-primary">Store Patch</button>
+      <div class="modal-footer-stack">
+        <div class="modal-footer-check">
+          <label class="dialog-check-row">
+            <input type="checkbox" id="store-also-synth" checked />
+            <span>Also store to Pro-800 slot</span>
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="btn-store-cancel" class="btn btn-subtle">Cancel</button>
+          <button type="submit" id="btn-store-submit" class="btn btn-primary">Store Patch</button>
+        </div>
       </div>
     </form>
   </dialog>
@@ -537,12 +559,20 @@
       <div class="stash-body">
         <p class="dialog-hint" data-role="unsaved-msg"></p>
       </div>
-      <div class="modal-footer-split">
-        <button type="button" class="btn btn-danger" data-action="discard">Discard Changes</button>
-        <div class="modal-footer-group">
-          <button type="button" class="btn btn-subtle" data-action="cancel">Cancel</button>
-          <button type="button" class="btn btn-secondary" data-action="store-as">Store To…</button>
-          <button type="button" class="btn btn-primary" data-action="store-origin">Store</button>
+      <div class="modal-footer-stack">
+        <div class="modal-footer-check hidden" data-role="unsaved-check-row">
+          <label class="dialog-check-row">
+            <input type="checkbox" data-role="unsaved-check" checked />
+            <span data-role="unsaved-check-label">Also store to Pro-800 slot</span>
+          </label>
+        </div>
+        <div class="modal-footer-split">
+          <button type="button" class="btn btn-danger" data-action="discard">Discard Changes</button>
+          <div class="modal-footer-group">
+            <button type="button" class="btn btn-subtle" data-action="cancel">Cancel</button>
+            <button type="button" class="btn btn-secondary" data-action="store-as">Save To…</button>
+            <button type="button" class="btn btn-primary" data-action="store-origin">Save in Group</button>
+          </div>
         </div>
       </div>
     </div>
@@ -617,7 +647,7 @@
         </div>
         <label class="stash-check">
           <input type="checkbox" id="chk-stash-download" checked />
-          <span>Also save a backup <code>.pro800bank.json</code> file to disk</span>
+          <span>Also save a backup <code>.json</code> file to disk</span>
         </label>
       </div>
       <div class="modal-footer">

@@ -23,6 +23,8 @@ import {
   supportsFileSystemAccess,
   writeTextToHandle,
   triggerDownload,
+  bytesToPackedHex,
+  packedHexToBytes,
 } from '../common/bank-store-factory.js';
 
 export {
@@ -30,6 +32,8 @@ export {
   supportsFileSystemAccess,
   writeTextToHandle,
   triggerDownload,
+  bytesToPackedHex,
+  packedHexToBytes,
 };
 
 export const GROUP_SIZE = 16;
@@ -69,17 +73,23 @@ export function slotToHardwareAddress(groupId, slotIdx) {
 export function createEmptySlot(index = 0, seedTemplate = null) {
   const patch = createInitPatch(seedTemplate || 'saw');
   if (!seedTemplate) patch.name = '';
+  const now = seedTemplate ? new Date().toISOString() : '';
   return {
     name: seedTemplate ? patch.name : '',
     notes: '',
+    created: now,
+    updated: now,
     patch,
     empty: !seedTemplate,
     synced: false,
+    diskSynced: false,
+    synthNeedsClear: false,
   };
 }
 
 export function createEmptyBank(name = '', groupId = 0) {
   const today = todayDateString();
+  const g = getGroupInfo(groupId);
   const slots = [];
   for (let i = 0; i < GROUP_SIZE; i++) {
     const seed = i === 0 ? 'saw' : i === 1 ? 'wavetable' : i === 2 ? 'pad' : null;
@@ -89,8 +99,8 @@ export function createEmptyBank(name = '', groupId = 0) {
     version: 1,
     synth: 'waldorf-blofeld',
     id: `blo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    name: name || `${today} Blofeld Group`,
-    groupId: getGroupInfo(groupId).id,
+    name: name || `blofeld-${g.shortLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.json`,
+    groupId: g.id,
     created: today,
     updated: new Date().toISOString(),
     slots,
@@ -110,17 +120,35 @@ export function normalizeBank(raw) {
   const rawSlots = Array.isArray(raw?.slots) ? raw.slots : [];
   for (let i = 0; i < GROUP_SIZE; i++) {
     const src = rawSlots[i];
-    if (src && typeof src === 'object' && src.patch) {
-      const cloned = clonePatch(src.patch);
-      const label = typeof src.name === 'string' ? src.name.slice(0, 40) : cloned.name;
-      if (!cloned.name && label) cloned.name = normalizeHardwareName(label).trim();
-      base.slots[i] = {
-        name: label || '',
-        notes: typeof src.notes === 'string' ? src.notes.slice(0, 200) : '',
-        patch: cloned,
-        empty: Boolean(src.empty),
-        synced: Boolean(src.synced),
-      };
+    if (src && typeof src === 'object') {
+      let cloned = null;
+      if (typeof src.sysex === 'string' && src.sysex.trim()) {
+        const syxBytes = packedHexToBytes(src.sysex);
+        const decoded = syxBytes ? decodePatchSysEx(syxBytes) : null;
+        if (decoded) cloned = decoded.patch;
+      } else if (src.patch) {
+        cloned = clonePatch(src.patch);
+      }
+
+      if (cloned && !src.empty) {
+        const label = typeof src.name === 'string' ? src.name.slice(0, 40) : cloned.name;
+        if (!cloned.name && label) cloned.name = normalizeHardwareName(label).trim();
+        base.slots[i] = {
+          name: label || '',
+          notes: typeof src.notes === 'string' ? src.notes.slice(0, 200) : '',
+          created: typeof src.created === 'string' ? src.created : '',
+          updated: typeof src.updated === 'string' ? src.updated : '',
+          patch: cloned,
+          empty: false,
+          synced: Boolean(src.synced),
+          diskSynced: Boolean(src.diskSynced),
+          synthNeedsClear: false,
+        };
+      } else {
+        const blank = createEmptySlot(i, null);
+        blank.synthNeedsClear = Boolean(src.synthNeedsClear);
+        base.slots[i] = blank;
+      }
     } else if (rawSlots.length > 0) {
       base.slots[i] = createEmptySlot(i, null);
     }
@@ -149,12 +177,28 @@ const store = createBankStore({
   },
   getExportGroupId: (bank) => getGroupInfo(bank.groupId).id,
   serializeSlots: (bank) =>
-    bank.slots.slice(0, GROUP_SIZE).map((s) => ({
-      name: s.name || '',
-      notes: s.notes || '',
-      empty: Boolean(s.empty),
-      patch: clonePatch(s.patch),
-    })),
+    bank.slots.slice(0, GROUP_SIZE).map((s, i) => {
+      if (!s || s.empty) {
+        return {
+          name: '',
+          notes: '',
+          created: '',
+          updated: '',
+          empty: true,
+          sysex: '',
+        };
+      }
+      const addr = slotToHardwareAddress(bank.groupId, i);
+      const syx = encodePatchSysEx(s.patch, addr.bank, addr.patchNum, { toEditBuffer: false });
+      return {
+        name: s.name || s.patch?.name || '',
+        notes: s.notes || '',
+        created: s.created || '',
+        updated: s.updated || '',
+        empty: false,
+        sysex: bytesToPackedHex(syx),
+      };
+    }),
   validateJsonSlots: (parsed) => Array.isArray(parsed.slots),
   normalizeScratch: (obj) => ({
     patch: clonePatch(obj.patch),

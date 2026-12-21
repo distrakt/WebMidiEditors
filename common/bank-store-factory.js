@@ -25,6 +25,32 @@ export {
 };
 
 /**
+ * Pack raw MIDI/SysEx bytes into a compact single-line lowercase hex string.
+ */
+export function bytesToPackedHex(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += (bytes[i] & 0xff).toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+/**
+ * Decode a packed hex string (ignoring whitespace) back into a Uint8Array.
+ */
+export function packedHexToBytes(hex) {
+  const clean = String(hex ?? '').replace(/\s+/g, '');
+  if (clean.length === 0 || clean.length % 2 !== 0) return null;
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    const byte = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+    if (Number.isNaN(byte)) return null;
+    out[i] = byte;
+  }
+  return out;
+}
+
+/**
  * Scan a byte buffer for concatenated 0xF0..0xF7 SysEx frames and decode each.
  */
 export function decodeMultiSysExStream(bytes, decodeSingle) {

@@ -36,6 +36,7 @@ export function createArchiveBrowser({
   bankFromSysExPatches,
   guardUnsavedScratch,
   confirmReplaceGroup = null,
+  confirmDeleteArchive = null,
   onStartFreshGroup,
   onLoadWholeGroup,
   onAuditionSlot,
@@ -256,10 +257,10 @@ export function createArchiveBrowser({
       onLoadWholeGroup(cloned, selected.name);
     });
 
-    elements.btnBrowserDelete?.addEventListener('click', () => {
+    elements.btnBrowserDelete?.addEventListener('click', async () => {
       const selected = getArchives().find((b) => b.id === selectedBankId);
       if (!selected) return;
-      if (!confirm(`Delete archived group "${selected.name}" from local browser storage?`)) return;
+      if (confirmDeleteArchive && !(await confirmDeleteArchive(selected.name))) return;
       setArchives(deleteArchiveBank(selected.id));
       selectedBankId = getAllBanks()[0]?.id || null;
       onArchiveListChanged?.();

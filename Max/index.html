@@ -65,7 +65,7 @@
           <span class="led-badge ram" id="led-preset-type">USR</span>
         </div>
 
-        <div class="origin-pill" title="Where the current scratch buffer was loaded from (edits stay in scratch until you Store)">
+        <div class="origin-pill" title="Where the current scratch patch was loaded from (uses synth slot #99 for live editing; user slots only change when you Store)">
           <span class="origin-prefix">From</span>
           <span class="origin-label" id="origin-label">#80 · Init Saw</span>
           <span class="origin-dirty hidden" id="origin-dirty">&#9679; Edited</span>
@@ -79,26 +79,25 @@
             class="patch-name-input"
             maxlength="40"
             placeholder="Untitled"
-            title="Patch name (saved in your bank file; MAX hardware does not store names)"
+            title="Patch name (saved in your group file; MAX hardware does not store patch names)"
           />
         </div>
 
-        <button id="btn-fetch-from" class="btn btn-secondary" title="Fetch any preset (00–99) from MAX into Scratch, or select a hardware ROM sound">
+        <button id="btn-fetch-from" class="btn btn-secondary" title="Fetch any preset (00–99) from MAX into the scratch patch, or select a hardware ROM sound">
           Fetch…
         </button>
       </div>
 
       <div class="toolbar-right">
-        <button id="btn-resend" class="btn btn-subtle" title="Re-send the entire scratch buffer to MAX live scratchpad (reserved slot #99)">
+        <button id="btn-resend" class="btn btn-subtle" title="Re-send the scratch patch to MAX (uses scratch slot #99)">
           Resend
         </button>
 
-        <button id="btn-store-origin" class="btn btn-primary" title="Store scratch buffer back to its source slot on MAX and in the group">
-          <span class="btn-led"></span>
-          <span id="store-origin-label">Store to #80</span>
+        <button id="btn-store-origin" class="btn btn-primary" title="Save scratch patch to Group slot #80 and store to MAX slot #80">
+          <span id="store-origin-label">Store &rarr; #80</span>
         </button>
 
-        <button id="btn-store-to" class="btn btn-secondary" title="Choose a writable user slot (80–98) to store this patch into">
+        <button id="btn-store-to" class="btn btn-secondary" title="Choose a writable user slot (80–98; #99 is used for the scratch patch)">
           Store To…
         </button>
       </div>
@@ -110,10 +109,10 @@
         <button id="btn-compare-scratch" class="btn btn-mini btn-compare" title="A/B compare your edits against the loaded original patch (locks panel while comparing)" disabled>
           Compare
         </button>
-        <button id="btn-revert-scratch" class="btn btn-mini" title="Discard unsaved scratch edits and revert to the loaded patch" disabled>
+        <button id="btn-revert-scratch" class="btn btn-mini" title="Discard unsaved edits to the scratch patch and revert to the loaded patch" disabled>
           Revert
         </button>
-        <button id="btn-enable-midi" class="btn btn-mini" title="Send Enable All MIDI Send/Receives SysEx (F0 01 7E F7) so MAX accepts live CCs">
+        <button id="btn-enable-midi" class="btn btn-mini" title="Tell MAX to enable live MIDI send/receive">
           Enable MIDI (7E)
         </button>
         <button id="btn-test-note" class="btn btn-mini btn-audition" title="Hold or click to play Middle C (C4) on MAX">
@@ -132,19 +131,19 @@
       </div>
 
       <div class="utility-group">
-        <button id="btn-init-saw" class="btn btn-mini" title="Load Basic Sound #1 (Unfiltered Sawtooth) into Scratch">
+        <button id="btn-init-saw" class="btn btn-mini" title="Load Basic Sound #1 (Unfiltered Sawtooth) into the scratch patch">
           Init Saw
         </button>
-        <button id="btn-init-pulse" class="btn btn-mini" title="Load Basic Sound #2 (50% Pulse / Square) into Scratch">
+        <button id="btn-init-pulse" class="btn btn-mini" title="Load Basic Sound #2 (50% Pulse / Square) into the scratch patch">
           Init Pulse
         </button>
-        <button id="btn-randomize" class="btn btn-mini" title="Generate a musical random patch into Scratch">
+        <button id="btn-randomize" class="btn btn-mini" title="Generate a musical random patch into the scratch patch">
           Randomize
         </button>
-        <button id="btn-import-syx" class="btn btn-mini" title="Import a 37-byte single patch or multi-patch .syx file">
+        <button id="btn-import-syx" class="btn btn-mini" title="Import a single or multi-patch MAX .syx file into the scratch patch">
           Import .syx
         </button>
-        <button id="btn-export-syx" class="btn btn-mini" title="Download current scratch patch as a 37-byte .syx file">
+        <button id="btn-export-syx" class="btn btn-mini" title="Download the current scratch patch as a .syx file">
           Export .syx
         </button>
         <input type="file" id="file-import-syx" accept=".syx,.bin,application/octet-stream" class="hidden" />
@@ -164,59 +163,79 @@
             <span class="bank-eyebrow">PATCH GROUP (80–98)</span>
             <span class="bank-count" id="bank-slot-count">1 / 19</span>
           </div>
-          <input
-            type="text"
-            id="bank-name-input"
-            class="bank-name-input"
-            maxlength="48"
-            placeholder="Group name…"
-            aria-label="Working patch group name"
-          />
           <div class="bank-file-row">
-            <span class="bank-file-pill" id="bank-file-status" title="Disk file linked to this working patch group">
-              Local auto-save
-            </span>
+            <button type="button" class="doc-dot dirty" id="bank-doc-dot" aria-label="Document save status"></button>
+            <input
+              type="text"
+              id="bank-name-input"
+              class="bank-name-input unlinked"
+              maxlength="64"
+              placeholder="max-80-98.json"
+              aria-label="Group filename"
+            />
           </div>
         </div>
 
         <div class="bank-hw-actions">
-          <button id="btn-send-bank" class="btn btn-bank-send" title="Store all 19 user slots (80–98) to MAX via SysEx">
-            Store Group
+          <button id="btn-send-bank" class="btn btn-bank-send" title="Store populated user slots (80–98) to MAX">
+            Store &rarr; Synth
           </button>
-          <button id="btn-fetch-bank" class="btn btn-secondary" title="Fetch user slots 80–98 from MAX over MIDI In">
-            Fetch Group
+          <button id="btn-fetch-bank" class="btn btn-secondary" title="Fetch user slots 80–98 from MAX">
+            Fetch &larr; Synth
           </button>
         </div>
 
-        <div class="bank-progress hidden" id="bank-progress">
+        <div class="bank-synth-strip" id="bank-synth-strip" aria-live="polite">
           <div class="bank-progress-bar" id="bank-progress-bar"></div>
-          <span class="bank-progress-text" id="bank-progress-text">Syncing…</span>
+          <span class="bank-synth-strip-text" id="bank-synth-strip-text">1 not in synth</span>
+          <span class="bank-progress-text hidden" id="bank-progress-text">Syncing…</span>
+        </div>
+
+        <div class="bank-list-header" aria-hidden="true">
+          <span>Slot</span>
+          <span>Patch</span>
+          <div class="bank-list-col-icons">
+            <span class="col-icon" title="Group slot &amp; Disk file (Green = saved to disk · Green+dot = in Group slot, unsaved to disk · Red = click to save Scratch into Group slot)">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+                <rect x="2" y="2.5" width="12" height="8.5" rx="1.2"/>
+                <path d="M5.5 13.5h5M8 11v2.5"/>
+              </svg>
+            </span>
+            <span class="col-icon" title="MAX slot (Green = matches MAX slot · Red = click to store into MAX slot)">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+                <rect x="1.5" y="3" width="13" height="10" rx="1.2"/>
+                <path d="M5.5 3v10M9.5 3v10"/>
+                <rect x="4.3" y="3" width="2.2" height="5.5" fill="currentColor"/>
+                <rect x="8.3" y="3" width="2.2" height="5.5" fill="currentColor"/>
+              </svg>
+            </span>
+          </div>
         </div>
 
         <div class="bank-slot-list" id="bank-slot-list" role="listbox" aria-label="User Slots 80 to 98"></div>
 
-        <div class="bank-reserved-note" title="MAX has no direct SysEx-to-Scratchpad command, so slot #99 is reserved for live auditioning. Also note MAX RAM clears on power-off.">
-          Slot #99 reserved for live Scratchpad &middot; MAX RAM (80–99) clears on power-off — Save your group to disk.
+        <div class="bank-reserved-note" title="Slot #99 is used for the scratch patch. MAX RAM (80–99) clears on power-off.">
+          Slot #99 used for scratch patch &middot; MAX RAM clears on power-off — Save your group to disk.
         </div>
 
         <div class="bank-slot-tools">
-          <button id="btn-copy-slot" class="btn btn-mini" title="Copy current scratch patch">Copy</button>
-          <button id="btn-paste-slot" class="btn btn-mini" title="Paste copied patch into Scratch" disabled>Paste</button>
+          <button id="btn-copy-slot" class="btn btn-mini" title="Copy the current scratch patch">Copy</button>
+          <button id="btn-paste-slot" class="btn btn-mini" title="Paste copied patch into the scratch patch" disabled>Paste</button>
           <button id="btn-clear-slot" class="btn btn-mini" title="Clear the highlighted sidebar slot to empty">Clear</button>
         </div>
 
         <div class="bank-file-actions">
           <div class="bank-action-row">
-            <button id="btn-bank-open" class="btn btn-mini" title="Open a .maxbank.json or .syx patch group from your music drive">
+            <button id="btn-bank-open" class="btn btn-mini" title="Open a .json or .syx patch group from your music drive">
               Open…
             </button>
             <button id="btn-bank-save" class="btn btn-mini btn-bank-save" title="Save patch group to disk (Cmd/Ctrl+S)">
               Save
             </button>
-            <button id="btn-bank-save-as" class="btn btn-mini" title="Save a new dated .maxbank.json file to disk">
+            <button id="btn-bank-save-as" class="btn btn-mini" title="Save a new patch group JSON file to disk">
               Save As…
             </button>
-            <button id="btn-bank-export-syx" class="btn btn-mini" title="Export all 19 slots (80–98) as a 703-byte .syx file">
+            <button id="btn-bank-export-syx" class="btn btn-mini" title="Export all 19 slots (80–98) as a .syx file">
               Export .syx
             </button>
           </div>
@@ -357,7 +376,7 @@
       <div class="modal-header">
         <div>
           <h2>Store Patch to MAX</h2>
-          <p class="modal-subtitle">Saves to your sidebar group and sends a 37-byte SysEx dump to MAX user slots (80–98).</p>
+          <p class="modal-subtitle">Saves to your sidebar group and optionally stores to MAX user slots (80–98).</p>
         </div>
       </div>
       <div class="stash-body">
@@ -369,11 +388,19 @@
           <label for="store-name-input">Patch Name</label>
           <input type="text" id="store-name-input" class="text-input" maxlength="40" placeholder="Patch name…" />
         </div>
-        <p class="dialog-hint">Slot #99 is reserved for live Scratchpad. Note: MAX RAM (80–99) is volatile and clears on power-off — Save your bank file to reload later.</p>
+        <p class="dialog-hint">Slot #99 is used for the scratch patch. Note: MAX RAM (80–99) is volatile and clears on power-off — Save your group file to reload later.</p>
       </div>
-      <div class="modal-footer">
-        <button type="button" id="btn-store-cancel" class="btn btn-subtle">Cancel</button>
-        <button type="submit" class="btn btn-primary">Store Patch</button>
+      <div class="modal-footer-stack">
+        <div class="modal-footer-check">
+          <label class="dialog-check-row">
+            <input type="checkbox" id="store-also-synth" checked />
+            <span>Also store to MAX slot</span>
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="btn-store-cancel" class="btn btn-subtle">Cancel</button>
+          <button type="submit" id="btn-store-submit" class="btn btn-primary">Store Patch</button>
+        </div>
       </div>
     </form>
   </dialog>
@@ -416,12 +443,20 @@
       <div class="stash-body">
         <p class="dialog-hint" data-role="unsaved-msg"></p>
       </div>
-      <div class="modal-footer-split">
-        <button type="button" class="btn btn-danger" data-action="discard">Discard Changes</button>
-        <div class="modal-footer-group">
-          <button type="button" class="btn btn-subtle" data-action="cancel">Cancel</button>
-          <button type="button" class="btn btn-secondary" data-action="store-as">Store To…</button>
-          <button type="button" class="btn btn-primary" data-action="store-origin">Store</button>
+      <div class="modal-footer-stack">
+        <div class="modal-footer-check hidden" data-role="unsaved-check-row">
+          <label class="dialog-check-row">
+            <input type="checkbox" data-role="unsaved-check" checked />
+            <span data-role="unsaved-check-label">Also store to MAX slot</span>
+          </label>
+        </div>
+        <div class="modal-footer-split">
+          <button type="button" class="btn btn-danger" data-action="discard">Discard Changes</button>
+          <div class="modal-footer-group">
+            <button type="button" class="btn btn-subtle" data-action="cancel">Cancel</button>
+            <button type="button" class="btn btn-secondary" data-action="store-as">Save To…</button>
+            <button type="button" class="btn btn-primary" data-action="store-origin">Save in Group</button>
+          </div>
         </div>
       </div>
     </div>
@@ -433,7 +468,7 @@
       <div class="modal-header">
         <div>
           <h2>Group Archive &amp; Patch Browser</h2>
-          <p class="modal-subtitle">Audition old patches in MAX Scratchpad (#99) or pull favorites into your active patch group.</p>
+          <p class="modal-subtitle">Audition old patches in MAX scratch slot (#99) or pull favorites into your active patch group.</p>
         </div>
         <button id="btn-close-browser" class="btn btn-subtle" aria-label="Close">Close</button>
       </div>
@@ -496,7 +531,7 @@
         </div>
         <label class="stash-check">
           <input type="checkbox" id="chk-stash-download" checked />
-          <span>Also save a backup <code>.maxbank.json</code> file to disk</span>
+          <span>Also save a backup <code>.json</code> file to disk</span>
         </label>
       </div>
       <div class="modal-footer">

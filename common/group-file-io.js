@@ -17,6 +17,7 @@ export function createGroupFileIO(config) {
     elements,
     state,
     fileSuffix,
+    getSuggestedFilename = null,
     syxInvalidMessage,
     getWorkingBank,
     serializeBankJson,
@@ -28,13 +29,60 @@ export function createGroupFileIO(config) {
     saveRememberedFileHandle,
     loadRememberedFileHandle,
     guardUnsavedChanges,
+    guardUnsavedGroup = null,
+    beforeSave = null,
+    onAfterSave = null,
     onBankLoaded,
     setActionStatus,
   } = config;
 
   function updateStatus() {
     const pill = elements.bankFileStatus;
+    const dot = elements.docDot;
+    const nameInput = elements.docNameInput;
+    if (dot && nameInput) {
+      const savedInSync = Boolean(state.activeFileName) && !state.fileDirty;
+      const linked = Boolean(state.activeFileName);
+      dot.className = `doc-dot ${savedInSync ? 'saved' : 'dirty'}`;
+      if (dot.tagName === 'BUTTON') dot.disabled = savedInSync;
+      nameInput.classList.toggle('unlinked', !linked);
+      if (document.activeElement !== nameInput) {
+        const bank = getWorkingBank();
+        nameInput.value = linked
+          ? state.activeFileName
+          : (bank?.name || (getSuggestedFilename ? getSuggestedFilename(bank) : ''));
+      }
+      const tip = savedInSync
+        ? `Saved in sync with ${state.activeFileName} (use Save As… to inspect folder)`
+        : linked
+          ? `Unsaved changes — click red dot or Save (Cmd/Ctrl+S) to update ${state.activeFileName}`
+          : 'Not yet saved to disk — edit filename or click Save (Cmd/Ctrl+S) to save .json';
+      nameInput.title = tip;
+      dot.title = tip;
+      return;
+    }
     if (!pill) return;
+    if (dot) {
+      const savedInSync = Boolean(state.activeFileName) && !state.fileDirty;
+      dot.className = `doc-dot ${savedInSync ? 'saved' : 'dirty'}`;
+      if (dot.tagName === 'BUTTON') dot.disabled = savedInSync;
+      if (state.activeFileName) {
+        pill.textContent = state.activeFileName;
+        pill.className = `bank-file-pill ${savedInSync ? 'linked' : 'dirty'}`;
+        const tip = savedInSync
+          ? `Saved in sync with ${state.activeFileName} (use Save As… to inspect folder)`
+          : `Unsaved group changes — click red dot or Save (Cmd/Ctrl+S) to update ${state.activeFileName}`;
+        pill.title = tip;
+        dot.title = tip;
+      } else {
+        pill.textContent = state.fileDirty ? 'Unsaved Group' : 'Unsaved Group (not on disk)';
+        pill.className = 'bank-file-pill dirty';
+        const tip = 'Group is not yet saved to disk — click red dot or Save (Cmd/Ctrl+S) to create a .json file';
+        pill.title = tip;
+        dot.title = tip;
+      }
+      return;
+    }
     if (state.activeFileName) {
       pill.textContent = state.fileDirty
         ? `● ${state.activeFileName}`
@@ -82,6 +130,9 @@ export function createGroupFileIO(config) {
     if (!skipGuard && guardUnsavedChanges && !(await guardUnsavedChanges('open another group'))) {
       return false;
     }
+    if (!skipGuard && guardUnsavedGroup && !(await guardUnsavedGroup('open another group'))) {
+      return false;
+    }
     try {
       const isSyx = /\.(syx|bin)$/i.test(file.name);
       let bank;
@@ -112,6 +163,7 @@ export function createGroupFileIO(config) {
 
   async function openFromDisk() {
     if (guardUnsavedChanges && !(await guardUnsavedChanges('open another group'))) return;
+    if (guardUnsavedGroup && !(await guardUnsavedGroup('open another group'))) return;
     if (supportsFileSystemAccess()) {
       try {
         const { handle, file } = await pickOpenBankFile();
@@ -125,19 +177,30 @@ export function createGroupFileIO(config) {
   }
 
   async function save(forceSaveAs = false) {
+    if (beforeSave && !(await beforeSave({ forceSaveAs }))) return false;
     const bank = getWorkingBank();
     const jsonText = serializeBankJson(bank);
-    const suggestedName = `${sanitizeFilename(bank.name)}${fileSuffix}`;
+    const suggestedName = getSuggestedFilename
+      ? getSuggestedFilename(bank)
+      : `${sanitizeFilename(bank.name)}${fileSuffix}`;
 
     if (supportsFileSystemAccess()) {
       try {
         let handle = forceSaveAs ? null : state.activeFileHandle;
-        if (!handle) handle = await pickSaveBankFile(suggestedName);
+        if (!handle) {
+          handle = await pickSaveBankFile(
+            suggestedName,
+            undefined,
+            state.activeFileHandle || state.lastDirHandle || null
+          );
+        }
         await writeTextToHandle(handle, jsonText);
         state.activeFileHandle = handle;
+        state.lastDirHandle = handle;
         state.activeFileName = handle.name;
         state.fileDirty = false;
         await saveRememberedFileHandle?.(handle);
+        onAfterSave?.({ fileName: handle.name, handle });
         updateStatus();
         setActionStatus(`Saved group to ${handle.name}`, 'ok');
         return true;
@@ -150,6 +213,7 @@ export function createGroupFileIO(config) {
 
     triggerDownload(suggestedName, jsonText, 'application/json');
     state.fileDirty = false;
+    onAfterSave?.({ fileName: suggestedName, handle: null });
     updateStatus();
     setActionStatus(`Downloaded ${suggestedName}`, 'ok');
     return true;
@@ -173,6 +237,9 @@ export function createGroupFileIO(config) {
     elements.btnBankSave?.addEventListener('click', () => save(false));
     elements.btnBankSaveAs?.addEventListener('click', () => save(true));
     elements.btnBankExportSyx?.addEventListener('click', exportSysEx);
+    elements.docDot?.addEventListener('click', () => {
+      if (state.fileDirty || !state.activeFileName) save(false);
+    });
 
     window.addEventListener('keydown', (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
