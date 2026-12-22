@@ -3,3 +3,6 @@
 *.pdf
 gitNotes.txt
 userNotes.txt
+tests/*
+planning/*
+

@@ -224,7 +224,13 @@ export function createBankStore({
 
   function parseBankJson(text) {
     const parsed = JSON.parse(text);
-    if (!parsed || typeof parsed !== 'object' || !validateJsonSlots(parsed)) {
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error(jsonSlotsError);
+    }
+    if (typeof parsed.synth === 'string' && parsed.synth && parsed.synth !== synthId) {
+      throw new Error(`This file is for "${parsed.synth}", not "${synthId}"`);
+    }
+    if (!validateJsonSlots(parsed)) {
       throw new Error(jsonSlotsError);
     }
     return normalizeBank(parsed);

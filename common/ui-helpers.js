@@ -8,7 +8,7 @@ export function toHex(bytes) {
 
 /**
  * Render an ADSR envelope preview curve into a 180x44 SVG element.
- * Supports arbitrary resolution (e.g. maxVal = 15 for MAX, maxVal = 63 for Matrix-1000)
+ * Supports arbitrary resolution (e.g. maxVal = 15, 63, 127, or 16383)
  * and optional inverted polarity.
  */
 export function renderEnvelopeSvg(svgEl, a, d, s, r, maxVal, color, inverted = false) {
