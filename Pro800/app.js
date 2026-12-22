@@ -244,7 +244,7 @@ function applyIncomingKnobParam(ctx, key, newValue, ccNum, ccVal) {
 }
 
 function handleIncomingCC(ctx, ccNum, ccVal) {
-  if (!ctx.state.followKnobs || ctx.state.bankTransferActive || ctx.state.comparingOriginal) return;
+  if (!ctx.state.followKnobs || ctx.state.bankTransferActive || ctx.state.comparingOriginal) return false;
 
   const pMsb = PARAM_BY_CC_MSB.get(ccNum);
   if (pMsb) {
@@ -265,7 +265,7 @@ function handleIncomingCC(ctx, ccNum, ccVal) {
       });
       applyIncomingKnobParam(ctx, pMsb.key, scaled, ccNum, ccVal);
     }
-    return;
+    return true;
   }
 
   const pLsb = PARAM_BY_CC_LSB.get(ccNum);
@@ -274,9 +274,9 @@ function handleIncomingCC(ctx, ccNum, ccVal) {
     // without a preceding CC 8 (Osc A Freq MSB). Ignore standalone CC 80.
     if (ccNum === 80) {
       const lastMsb = incomingMsbTime.get(8) || 0;
-      if (performance.now() - lastMsb > 350) return;
+      if (performance.now() - lastMsb > 350) return false;
     }
-    if (pLsb.kind === 'pbRange') return;
+    if (pLsb.kind === 'pbRange') return false;
     const combined = applyContinuousCCLsb(ctx.state.patch.params[pLsb.key], ccVal);
     const pair = encodeContinuousCCPair(combined);
     const prev = hwCcState.get(pLsb.key);
@@ -289,13 +289,15 @@ function handleIncomingCC(ctx, ccNum, ccVal) {
       lsbTimer: null,
     });
     applyIncomingKnobParam(ctx, pLsb.key, combined, ccNum, ccVal);
-    return;
+    return true;
   }
 
   const pStep = PARAM_BY_CC_STEP.get(ccNum);
   if (pStep) {
     applyIncomingKnobParam(ctx, pStep.key, decodeSteppedCCValue(pStep, ccVal), ccNum, ccVal);
+    return true;
   }
+  return false;
 }
 
 function populateStorePatchOptions(bank, selectedPatch = 0) {
@@ -833,7 +835,7 @@ const engine = createEditorEngine({
 
     onMidiMessage: (ctx, event) => {
       const data = event.data;
-      if (!data || data.length === 0) return;
+      if (!data || data.length === 0) return false;
 
       if (data[0] === 0xF0) {
         const ver = decodeVersionResponse(data);
@@ -849,12 +851,12 @@ const engine = createEditorEngine({
               `Detected Pro-800 firmware <strong>v${ver.text}</strong>. SysEx patch dumps work best on <strong>Firmware 1.4.4+</strong> (update via Behringer SynthTribe).`
             );
           }
-          return;
+          return true;
         }
 
         const decoded = decodePatchSysEx(data);
         if (decoded) {
-          if (ctx.resolveGroupFetch(decoded)) return;
+          if (ctx.resolveGroupFetch(decoded)) return true;
           pendingFetchSlot = null;
 
           const code = formatSlotCode(decoded.slot);
@@ -893,13 +895,13 @@ const engine = createEditorEngine({
                 ? `Fetched ${code} (/empty) into Scratch & D99`
                 : `Fetched ${code} ("${displayName}") into Scratch & D99`,
           });
-          return;
+          return true;
         }
 
         const ack = decodeAckSysEx(data);
         if (ack) {
           ctx.logMidi('rx', 'Write ACK (OK)', data);
-          return;
+          return true;
         }
 
         const emptyResp = decodeEmptySlotSysEx(data);
@@ -907,22 +909,23 @@ const engine = createEditorEngine({
           const slotNum = emptyResp.slot ?? pendingFetchSlot;
           const code = typeof slotNum === 'number' ? formatSlotCode(slotNum) : 'slot';
           ctx.logMidi('rx', `Empty/unwritten ${code} (${emptyResp.reason})`, data);
-          if (ctx.resolveGroupFetch(emptyResp)) return;
+          if (ctx.resolveGroupFetch(emptyResp)) return true;
           ctx.clearPendingFetchTimer();
           pendingFetchSlot = null;
           ctx.setActionStatus(`Pro-800 ${code} is empty/unwritten in flash`, 'warn');
-          return;
+          return true;
         }
 
         ctx.logMidi('rx', `Unrecognized SysEx (${data.length}B)`, data);
-        return;
+        return false;
       }
 
       const status = data[0] & 0xF0;
       const ch = (data[0] & 0x0F) + 1;
       if (status === 0xB0 && ch === ctx.state.channel && data.length >= 3) {
-        handleIncomingCC(ctx, data[1] & 0x7F, data[2] & 0x7F);
+        return handleIncomingCC(ctx, data[1] & 0x7F, data[2] & 0x7F);
       }
+      return false;
     },
   },
 

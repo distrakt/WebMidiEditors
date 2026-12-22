@@ -158,6 +158,10 @@ out.push(msb, raw[i] &amp; 0x7F, ..., raw[i + 6] &amp; 0x7F)</pre>
   <div class="callout-title"><span class="callout-tag">Implementation Note</span> Always Send App Notify (<code>00H</code>) on Connect</div>
   <p>Sending the 9-byte <code>00H</code> App Notify on MIDI Out connect automatically switches the DeepMind 12's active interface into NRPN + SysEx mode (enabling live editing and Follow Knobs without menu diving) and returns the unit's Device ID in <code>10H</code>.</p>
 </div>
+<div class="callout quirk">
+  <div class="callout-title"><span class="callout-tag">Undocumented Telemetry — Hardware Verified</span> NRPN #346 (<code>MSB 0x02</code>, <code>LSB 0x5A</code>) — Live 12-Voice Allocation Bitmask</div>
+  <p>Once <code>00H</code> App Notify has been received, the DeepMind 12 puts that interface into companion-app mode (hinted at in manual §19.2.2) and automatically transmits <strong>NRPN #346</strong> (<code>B0 63 02 · B0 62 5A · B0 06 mm · B0 26 ll</code>) on every Note On/Off. The 14-bit value <code>(mm &lt;&lt; 7) | ll</code> is a <strong>12-bit active-voice bitmask</strong> (LSB bits 0–6 = Voices 1–7, MSB bits 0–4 = Voices 8–12). For example, holding notes returns <code>06 00 · 26 08</code> (Voice 4 active) or <code>06 18 · 26 03</code> (Voices 1, 2, 11, 12 active), and releasing all notes sends <code>06 00 · 26 00</code>. Editors should ignore NRPNs &gt; 241 rather than treating them as patch edits.</p>
+</div>
 
 </section>
 <section class="spec-section" id="sec-8">

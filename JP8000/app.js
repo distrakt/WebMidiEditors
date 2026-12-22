@@ -314,8 +314,8 @@ function resetModAssignKind(ctx, kind) {
 
 // ==================== FOLLOW KNOBS (INCOMING DT1 & FACTORY MODE 2 CCs) ====================
 function applyIncomingParamByte(ctx, byteIdx, rawVal, sourceTag) {
-  if (!ctx.state.followKnobs || ctx.state.bankTransferActive || ctx.state.comparingOriginal) return;
-  if (byteIdx < 16 || byteIdx >= PATCH_DATA_LEN) return;
+  if (!ctx.state.followKnobs || ctx.state.bankTransferActive || ctx.state.comparingOriginal) return false;
+  if (byteIdx < 16 || byteIdx >= PATCH_DATA_LEN) return false;
 
   const patch = ctx.state.patch;
   const p = PARAM_BY_BYTE.get(byteIdx);
@@ -336,11 +336,13 @@ function applyIncomingParamByte(ctx, byteIdx, rawVal, sourceTag) {
     ctx.syncDirtyAndPersist();
     ctx.flashFollowKnobsLed();
     ctx.logMidi('rx', `${sourceTag} ${p.name} = ${formatParamValue(p, clamped, patch)}`);
+    return true;
   }
+  return false;
 }
 
 function applyIncomingDt1Payload(ctx, startOffset, payload) {
-  if (!ctx.state.followKnobs || ctx.state.bankTransferActive || ctx.state.comparingOriginal) return;
+  if (!ctx.state.followKnobs || ctx.state.bankTransferActive || ctx.state.comparingOriginal) return false;
   const patch = ctx.state.patch;
   let touchedVel = false;
   let touchedRib = false;
@@ -379,7 +381,9 @@ function applyIncomingDt1Payload(ctx, startOffset, payload) {
     ctx.syncDirtyAndPersist();
     ctx.flashFollowKnobsLed();
     ctx.logMidi('rx', `Knob DT1 @${startOffset.toString(16).toUpperCase().padStart(2, '0')}H (${payload.length}B)`);
+    return true;
   }
+  return false;
 }
 
 // ==================== ENGINE DRIVER ====================
@@ -934,19 +938,19 @@ const engine = createEditorEngine({
 
     onMidiMessage: (ctx, event) => {
       const data = event.data;
-      if (!data || data.length === 0 || data[0] >= 0xf8) return;
+      if (!data || data.length === 0 || data[0] >= 0xf8) return false;
 
       if (data[0] === 0xf0) {
         const dt1 = decodeDt1Frame(data);
         if (!dt1) {
           ctx.logMidi('rx', `SysEx (${data.length} bytes)`, data);
-          return;
+          return false;
         }
         detectedDeviceId = dt1.deviceId;
         const loc = classifyPatchAddress(dt1.addr);
         if (!loc) {
           ctx.logMidi('rx', `Roland DT1 (${data.length}B)`, data);
-          return;
+          return false;
         }
 
         // Complete monolithic 239-byte dump
@@ -983,14 +987,14 @@ const engine = createEditorEngine({
 
         if (loc.byteOffset === 0 && dt1.payload.length >= PATCH_DATA_LEN) {
           finalizeDump(dt1.payload.subarray(0, PATCH_DATA_LEN), dt1.checksumOk);
-          return;
+          return true;
         }
 
         // 2-packet RQ1 reply reassembly (128B at offset 0 + 111B at offset 128)
         const key = `${loc.kind}:${loc.part}:${loc.patchIdx}`;
         if (loc.byteOffset === 0 && dt1.payload.length === PACKET1_LEN) {
           pendingRxPackets.set(key, { part1: new Uint8Array(dt1.payload), checksumOk: dt1.checksumOk });
-          return;
+          return true;
         }
         if (loc.byteOffset === PACKET1_LEN && dt1.payload.length === PACKET2_LEN) {
           const first = pendingRxPackets.get(key);
@@ -1000,15 +1004,15 @@ const engine = createEditorEngine({
             full.set(first.part1, 0);
             full.set(dt1.payload, PACKET1_LEN);
             finalizeDump(full, first.checksumOk && dt1.checksumOk);
-            return;
+            return true;
           }
         }
 
         // Small DT1 packet targeting active Temp Patch -> Follow Knobs!
         if (loc.kind === 'temp' && loc.part === activePart && dt1.payload.length <= 16) {
-          applyIncomingDt1Payload(ctx, loc.byteOffset, dt1.payload);
+          return applyIncomingDt1Payload(ctx, loc.byteOffset, dt1.payload);
         }
-        return;
+        return false;
       }
 
       // Incoming MIDI CC -> Factory MODE 2 Follow Knobs (Manual p. 116)
@@ -1019,15 +1023,16 @@ const engine = createEditorEngine({
         if (p) {
           // Scale 0..127 CC for narrower-range params like OSC2 Range (0..50) / Fine (0..100)
           const mapped = p.max === 127 ? val : Math.round((val / 127) * p.max);
-          applyIncomingParamByte(ctx, p.byte, mapped, `Knob CC${cc}`);
+          return applyIncomingParamByte(ctx, p.byte, mapped, `Knob CC${cc}`);
         }
-        return;
+        return false;
       }
 
       if ((data[0] & 0xf0) === 0xc0 && data.length >= 2) {
         const ch = (data[0] & 0x0f) + 1;
         ctx.logMidi('rx', `Program Change Ch ${ch} -> ${formatSlotCode(data[1] & 0x7f)}`, data);
       }
+      return false;
     },
   },
 

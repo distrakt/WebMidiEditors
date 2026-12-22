@@ -561,13 +561,12 @@ function syncArpStepGrid(active) {
 
 // ==================== FOLLOW KNOBS (INCOMING 10-BYTE SNDP) ====================
 function handleIncomingSNDP(ctx, msg) {
-  if (!ctx.state.followKnobs || ctx.state.bankTransferActive || ctx.state.comparingOriginal) return;
+  if (!ctx.state.followKnobs || ctx.state.bankTransferActive || ctx.state.comparingOriginal) return false;
 
   const { index, rawVal } = msg;
   const patch = ctx.state.patch;
-  if (index >= 0 && index < patch.bytes.length) {
-    patch.bytes[index] = rawVal;
-  }
+  if (index < 0 || index >= patch.bytes.length) return false;
+  patch.bytes[index] = rawVal;
   if (index >= 363 && index < 379) {
     const ch = rawVal >= 0x20 && rawVal <= 0x7e ? String.fromCharCode(rawVal) : ' ';
     const chars = normalizeHardwareName(patch.name).split('');
@@ -575,7 +574,7 @@ function handleIncomingSNDP(ctx, msg) {
     patch.name = chars.join('').trim();
     ctx.markScratchChanged();
     ctx.flashFollowKnobsLed();
-    return;
+    return true;
   }
 
   const matchingParams = PARAMS_BY_BYTE.get(index);
@@ -633,6 +632,7 @@ function handleIncomingSNDP(ctx, msg) {
     ctx.refreshSysExPreview();
     ctx.syncDirtyAndPersist();
   }
+  return true;
 }
 
 // ==================== ENGINE DRIVER ====================
@@ -1221,7 +1221,7 @@ const engine = createEditorEngine({
 
     onMidiMessage: (ctx, event) => {
       const data = event.data;
-      if (!data || data.length === 0 || data[0] >= 0xf8) return;
+      if (!data || data.length === 0 || data[0] >= 0xf8) return false;
 
       if (data[0] === 0xf0) {
         const sndd = decodePatchSysEx(data);
@@ -1233,7 +1233,7 @@ const engine = createEditorEngine({
             : `Patch ${code} "${sndd.patch.name}"${cksumNote}`;
           ctx.logMidi('rx', `Received SNDD ${label}`, data);
 
-          if (ctx.resolveGroupFetch(sndd)) return;
+          if (ctx.resolveGroupFetch(sndd)) return true;
 
           const origin = sndd.isEditBuffer
             ? { kind: 'editbuf', bank: null, patchNum: null, label: `Edit Buffer${sndd.patch.name ? ' · ' + sndd.patch.name : ''}` }
@@ -1246,23 +1246,23 @@ const engine = createEditorEngine({
             checksumOk: sndd.checksumOk,
             statusMsg: `Fetched ${label} into Scratch`,
           });
-          return;
+          return true;
         }
 
         const sndp = decodeParamSysEx(data);
         if (sndp) {
-          handleIncomingSNDP(ctx, sndp);
-          return;
+          return handleIncomingSNDP(ctx, sndp);
         }
 
         ctx.logMidi('rx', `SysEx (${data.length} bytes)`, data);
-        return;
+        return false;
       }
 
       if ((data[0] & 0xf0) === 0xc0 && data.length >= 2) {
         const ch = (data[0] & 0x0f) + 1;
         ctx.logMidi('rx', `Program Change Ch ${ch} -> ${String((data[1] & 0x7f) + 1).padStart(3, '0')}`, data);
       }
+      return false;
     },
   },
 

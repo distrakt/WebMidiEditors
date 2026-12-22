@@ -7,7 +7,7 @@
 - **Strictly synth-agnostic `common/` layer** (zero synth names, IDs, or synth-specific conditionals in `common/`):
   - `styles.css` — dark rack-mount `.chassis` with wood side cheeks, red top accent stripe, LEDs, monospace readouts, grid/module/subpanel layout, controls, Hero status pills, two-column sidebar dots, in-place synth status/progress strip, modals, and monitor.
   - `spec.css` — shared zero-JS, print-friendly stylesheet for per-synth MIDI Implementation & Field Guides (dark header, 6-card summary, TOC, sticky tables, `<pre class="wire">`, `.enum-grid`, `.callout.errata`/`.quirk`/`.tip`).
-  - `webmidi-host.js` — Web MIDI SysEx init, port auto-matching, reconnect, status pill, and fallback banner.
+  - `webmidi-host.js` — Web MIDI SysEx init, optional global `Keyboard` input + `From Synth` / `To Synth` port auto-matching, shared-port input routing, reconnect, status pill, and fallback banner.
   - `bank-store-factory.js` — `localStorage` working group, archive shelf, scratch persistence, `.json` serialization, packed-hex SysEx helpers (`bytesToPackedHex`, `packedHexToBytes`), multi-SysEx stream decoder, and IndexedDB file handle store.
   - `param-controls.js` — slider, toggle, inline toggle+slider, bitmask, segmented, and select builders, `setVisible(id, visible)` for dynamic controls, and 3-state A/B parameter badges.
   - `archive-browser.js` — disk-only **Pull Patches from File** modal (open `.json`/`.syx` reference files from disk, audition single patches, cherry-pick `Pull → slot`, or load whole group; zero hidden `localStorage` archive shelf).
@@ -67,7 +67,7 @@
   - Synths with a true Edit Buffer SysEx (Matrix-1000 `0DH`, Blofeld `7F 00`) use it directly for `Resend`, `Compare`, and Archive `Audition`.
   - Synths without one reserve the last user slot as live Scratchpad (MAX `#99`, Pro-800 `D99`) and note that clearly in the UI.
 - **Top-bar anatomy:**
-  - **Header:** Brand badge · `MIDI In` / `MIDI Out` / `Ch` / `Refresh` / Status pill.
+  - **Header:** Brand badge · `● Keyboard` (global external MIDI controller soft-thru remapped to `Ch`: Note On/Off, Poly & Channel Aftertouch, Pitch Bend, standard performance CCs) · `● From Synth` · `● To Synth` (each with a blinking green activity LED) · `Ch` · `Refresh` · Status pill.
   - **Toolbar:** `☰ Group` toggle · LED slot readout (`USR`/`ROM`/`BUF`/`SCR`) · `From:` origin pill (bare slot code like `#000` or `A001` for user slots; tag only read-only `ROM`, `Edit Buffer`, `Init`, etc.) + `● Edited` indicator · `Patch Name` input · `Fetch…` · *(right)* `Resend` · `Store → XXX` (plain primary button without decorative LED dot, shown when origin is writable) · `Store To…` (modal with slot picker, editable name, `Also store to <Synth> slot` checkbox, and dynamic `Store Patch` / `Save in Group` submit button).
   - **Utility Strip:** `Compare` · `Revert` · `♪ Audition C4` · `Qwerty Play` + octave `−/+` · `Follow Knobs` (where hardware transmits knob changes, persisted in prefs) · Init templates · `Randomize` · `Import .syx` · `Export .syx` · status toast.
   - **Tooltips & copy:** Refer consistently to the **"scratch patch"** (not "scratch buffer" or "scratchpad"), describe what each button does in plain terms without SysEx/hex/byte-count jargon (mention the borrowed scratch slot on MAX `#99` and Pro-800 `D99`).

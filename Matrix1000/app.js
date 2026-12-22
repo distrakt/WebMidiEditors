@@ -672,7 +672,7 @@ const engine = createEditorEngine({
 
     onMidiMessage: (ctx, event) => {
       const data = event.data;
-      if (!data || data.length === 0 || data[0] >= 0xF8) return;
+      if (!data || data.length === 0 || data[0] >= 0xF8) return false;
 
       if (data[0] === 0xF0) {
         const decoded = decodePatchSysEx(data);
@@ -685,7 +685,7 @@ const engine = createEditorEngine({
             : `Patch #${fullStr} "${decoded.patch.name}"${cksumNote}`;
           ctx.logMidi('rx', `Received ${label}`, data);
 
-          if (ctx.resolveGroupFetch(decoded)) return;
+          if (ctx.resolveGroupFetch(decoded)) return true;
 
           let resolvedName = decoded.patch.name;
           if (!decoded.isEditBuffer && bank <= 1 && !resolvedName) {
@@ -709,10 +709,10 @@ const engine = createEditorEngine({
             checksumOk: decoded.checksumOk,
             statusMsg: `Fetched ${label} into Scratch`,
           });
-          return;
+          return true;
         }
         ctx.logMidi('rx', `SysEx (${data.length} bytes)`, data);
-        return;
+        return false;
       }
 
       if ((data[0] & 0xF0) === 0xC0 && data.length >= 2) {
@@ -720,6 +720,7 @@ const engine = createEditorEngine({
         const ch = (data[0] & 0x0F) + 1;
         ctx.logMidi('rx', `Program Change Ch ${ch} -> ${String(p).padStart(2, '0')}`, data);
       }
+      return false;
     },
   },
 

@@ -59,6 +59,7 @@ export function createKeyboardController({
   ensureMidiOut,
   sendRawMidi,
   setStatus,
+  onActiveChange = null,
   isBlockingModalOpen = () => false,
   isEscapeBlocked = () => false,
   elements: { chkKbdPlay, kbdToggleLabel, kbdOctLabel, btnOctDown, btnOctUp, btnTestNote },
@@ -66,9 +67,14 @@ export function createKeyboardController({
   const activeNotes = new Map();
   let auditionActive = false;
 
+  function hasActiveNotes() {
+    return activeNotes.size > 0 || auditionActive;
+  }
+
   function updateDisplay() {
     kbdOctLabel.textContent = midiNoteName(getBaseNote());
     kbdToggleLabel.classList.toggle('playing', activeNotes.size > 0);
+    onActiveChange?.(hasActiveNotes());
   }
 
   function shiftOctave(delta) {
@@ -103,12 +109,14 @@ export function createKeyboardController({
     btnTestNote.classList.add('active');
     const ch = getChannel();
     sendRawMidi([0x90 | (ch - 1), 60, 0x64], `Note On C4 (60) Ch ${ch}`);
+    onActiveChange?.(hasActiveNotes());
   }
 
   function noteOffC4() {
     if (!auditionActive) return;
     auditionActive = false;
     btnTestNote.classList.remove('active');
+    onActiveChange?.(hasActiveNotes());
     if (!hasMidiOut()) return;
     const ch = getChannel();
     sendRawMidi([0x90 | (ch - 1), 60, 0x00], `Note Off C4 (60) Ch ${ch}`);
@@ -206,11 +214,27 @@ export function createKeyboardController({
         e.target.blur();
       }
     });
-    window.addEventListener('blur', () => releaseAll(false));
+    document.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e.target?.tagName === 'SELECT') releaseAll(false);
+      },
+      true
+    );
+    document.addEventListener('focusin', (e) => {
+      if (isTypingElement(e.target)) releaseAll(false);
+    });
+    window.addEventListener('blur', () => {
+      noteOffC4();
+      releaseAll(false);
+    });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) releaseAll(false);
+      if (document.hidden) {
+        noteOffC4();
+        releaseAll(false);
+      }
     });
   }
 
-  return { bind, updateDisplay, releaseAll, shiftOctave };
+  return { bind, updateDisplay, releaseAll, shiftOctave, hasActiveNotes };
 }

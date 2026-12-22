@@ -228,7 +228,17 @@ function sendIncomingNrpn(nrpnId, rawVal) {
 }
 
 const sentBeforeFollow = sentMidi.length;
-sendIncomingNrpn(39, 92); // VCF Cutoff -> 92
+const ledIn = elementsById.get('led-midi-in');
+ledIn.classList.remove('active', 'ignored');
+sendIncomingNrpn(346, 0x08); // Voice allocation bitmask (undocumented telemetry) -> blue .ignored blink
+if (!ledIn.classList.contains('ignored') || ledIn.classList.contains('active')) {
+  throw new Error('Expected DeepMind NRPN #346 voice telemetry to blink From Synth LED blue (.ignored)');
+}
+ledIn.classList.remove('active', 'ignored');
+sendIncomingNrpn(39, 92); // VCF Cutoff -> 92 (used Follow Knobs -> green .active blink)
+if (!ledIn.classList.contains('active') || ledIn.classList.contains('ignored')) {
+  throw new Error('Expected DeepMind NRPN #39 Follow Knobs to blink From Synth LED green (.active)');
+}
 if (Number(cutoffSlider.value) !== 92) throw new Error(`Follow Knobs expected VCF Cutoff 92, got ${cutoffSlider.value}`);
 if (sentMidi.length !== sentBeforeFollow) throw new Error('Follow Knobs echoed MIDI back out');
 

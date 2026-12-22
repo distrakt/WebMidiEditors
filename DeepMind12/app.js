@@ -584,8 +584,8 @@ function syncSeqStepGrid(active) {
 
 // ==================== FOLLOW KNOBS (INCOMING 14-BIT NRPN) ====================
 function applyIncomingNrpn(ctx, nrpnId, rawVal) {
-  if (!ctx.state.followKnobs || ctx.state.bankTransferActive || ctx.state.comparingOriginal) return;
-  if (nrpnId < 0 || nrpnId >= RAW_PROGRAM_BYTES) return;
+  if (!ctx.state.followKnobs || ctx.state.bankTransferActive || ctx.state.comparingOriginal) return false;
+  if (nrpnId < 0 || nrpnId >= RAW_PROGRAM_BYTES) return false;
 
   const patch = ctx.state.patch;
   patch.bytes[nrpnId] = rawVal & 0xff;
@@ -596,7 +596,7 @@ function applyIncomingNrpn(ctx, nrpnId, rawVal) {
     ).trim();
     ctx.markScratchChanged();
     ctx.flashFollowKnobsLed();
-    return;
+    return true;
   }
 
   const p = PARAM_BY_BYTE.get(nrpnId);
@@ -620,7 +620,7 @@ function applyIncomingNrpn(ctx, nrpnId, rawVal) {
     ctx.syncDirtyAndPersist();
     ctx.flashFollowKnobsLed();
     ctx.logMidi('rx', `Knob ${p.name} (NRPN #${nrpnId}) = ${formatParamValue(p, uiVal, patch)}`);
-    return;
+    return true;
   }
 
   if (nrpnId >= 93 && nrpnId <= 116) {
@@ -630,12 +630,14 @@ function applyIncomingNrpn(ctx, nrpnId, rawVal) {
     ctx.syncDirtyAndPersist();
     ctx.flashFollowKnobsLed();
     ctx.logMidi('rx', `Knob Mod Matrix (NRPN #${nrpnId}) = ${rawVal}`);
+    return true;
   } else if (nrpnId >= 123 && nrpnId <= 154) {
     syncSeqStepGrid(patch);
     ctx.refreshSysExPreview();
     ctx.syncDirtyAndPersist();
     ctx.flashFollowKnobsLed();
     ctx.logMidi('rx', `Knob Ctrl Seq Step ${nrpnId - 122} (NRPN #${nrpnId}) = ${formatSeqStep(rawVal)}`);
+    return true;
   } else {
     for (let s = 0; s < FX_SLOT_COUNT; s++) {
       if (nrpnId >= FX_PARAM_BASES[s] && nrpnId < FX_PARAM_BASES[s] + FX_PARAMS_PER_SLOT) {
@@ -644,10 +646,11 @@ function applyIncomingNrpn(ctx, nrpnId, rawVal) {
         ctx.syncDirtyAndPersist();
         ctx.flashFollowKnobsLed();
         ctx.logMidi('rx', `Knob FX${s + 1} Param ${nrpnId - FX_PARAM_BASES[s] + 1} (NRPN #${nrpnId}) = ${rawVal}`);
-        return;
+        return true;
       }
     }
   }
+  return false;
 }
 
 // ==================== ENGINE DRIVER ====================
@@ -1260,7 +1263,7 @@ const engine = createEditorEngine({
 
     onMidiMessage: (ctx, event) => {
       const data = event.data;
-      if (!data || data.length === 0 || data[0] >= 0xf8) return;
+      if (!data || data.length === 0 || data[0] >= 0xf8) return false;
 
       if (data[0] === 0xf0) {
         const dump = decodePatchSysEx(data);
@@ -1272,7 +1275,7 @@ const engine = createEditorEngine({
             : `Program ${code} "${dump.patch.name}"`;
           ctx.logMidi('rx', `Received ${dump.isEditBuffer ? '04H' : '02H'} ${label} (v${dump.protoVer})`, data);
 
-          if (ctx.resolveGroupFetch(dump)) return;
+          if (ctx.resolveGroupFetch(dump)) return true;
 
           const origin = dump.isEditBuffer
             ? { kind: 'editbuf', bank: null, patchNum: null, label: `Edit Buffer${dump.patch.name ? ' · ' + dump.patch.name : ''}` }
@@ -1285,7 +1288,7 @@ const engine = createEditorEngine({
             checksumOk: true,
             statusMsg: `Fetched ${label} into Scratch`,
           });
-          return;
+          return true;
         }
 
         const notify = decodeAppNotifyResponse(data);
@@ -1297,38 +1300,45 @@ const engine = createEditorEngine({
             `App Notify OK (DevID ${notify.deviceId + 1}, ${notify.iface}, Ch Rx:${notify.rxChannel}/Tx:${notify.txChannel}, Prog ${code})`,
             data
           );
-          return;
+          return true;
         }
 
         ctx.logMidi('rx', `SysEx (${data.length} bytes)`, data);
-        return;
+        return false;
       }
 
       // Incoming 14-bit NRPN stream (CC 99, CC 98, CC 6, CC 38) for Follow Knobs
       if ((data[0] & 0xf0) === 0xb0 && data.length >= 3) {
         const cc = data[1] & 0x7f;
         const val = data[2] & 0x7f;
+        const followActive = Boolean(
+          ctx.state.followKnobs && !ctx.state.bankTransferActive && !ctx.state.comparingOriginal
+        );
         if (cc === 99) {
           nrpnRxState.msb = val;
           nrpnRxState.active = true;
+          return followActive && val <= 1;
         } else if (cc === 98) {
           nrpnRxState.lsb = val;
           nrpnRxState.dataMsb = 0;
           nrpnRxState.active = true;
+          return followActive && ((nrpnRxState.msb << 7) | val) < RAW_PROGRAM_BYTES;
         } else if (cc === 6 && nrpnRxState.active) {
           nrpnRxState.dataMsb = val;
+          return followActive && ((nrpnRxState.msb << 7) | nrpnRxState.lsb) < RAW_PROGRAM_BYTES;
         } else if (cc === 38 && nrpnRxState.active) {
           const nrpnId = (nrpnRxState.msb << 7) | nrpnRxState.lsb;
           const rawVal = (nrpnRxState.dataMsb << 7) | val;
-          applyIncomingNrpn(ctx, nrpnId, rawVal);
+          return applyIncomingNrpn(ctx, nrpnId, rawVal);
         }
-        return;
+        return false;
       }
 
       if ((data[0] & 0xf0) === 0xc0 && data.length >= 2) {
         const ch = (data[0] & 0x0f) + 1;
         ctx.logMidi('rx', `Program Change Ch ${ch} -> ${String((data[1] & 0x7f) + 1).padStart(3, '0')}`, data);
       }
+      return false;
     },
   },
 

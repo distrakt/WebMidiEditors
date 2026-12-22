@@ -145,17 +145,27 @@ globalThis.clearTimeout = () => {};
 
 const sentMidi = [];
 let midiInPort = { id: 'in-1', name: 'JP-8000', onmidimessage: null };
+let kbdInPort = { id: 'kbd-1', name: 'Master Keyboard', onmidimessage: null };
 let midiOutPort = {
   id: 'out-1',
   name: 'JP-8000',
   send(bytes) { sentMidi.push(Array.from(bytes)); },
 };
 
-globalThis.window = { name: '', addEventListener() {} };
+const winListeners = {};
+const docListeners = {};
+let mockHasFocus = true;
+
+globalThis.window = {
+  name: '',
+  addEventListener(ev, fn) { (winListeners[ev] ||= []).push(fn); },
+  dispatchEvent(ev) { for (const fn of winListeners[ev.type] || []) fn(ev); },
+};
 globalThis.document = {
   body: makeEl('body'),
   activeElement: null,
   hidden: false,
+  hasFocus: () => mockHasFocus,
   getElementById(id) { return elementsById.get(id) || null; },
   createElement(tag) { return makeEl(tag); },
   querySelector(sel) {
@@ -163,11 +173,12 @@ globalThis.document = {
     return null;
   },
   querySelectorAll() { return []; },
-  addEventListener() {},
+  addEventListener(ev, fn) { (docListeners[ev] ||= []).push(fn); },
+  dispatchEvent(ev) { for (const fn of docListeners[ev.type] || []) fn(ev); },
 };
 globalThis.navigator = {
   requestMIDIAccess: async () => ({
-    inputs: new Map([[midiInPort.id, midiInPort]]),
+    inputs: new Map([[midiInPort.id, midiInPort], [kbdInPort.id, kbdInPort]]),
     outputs: new Map([[midiOutPort.id, midiOutPort]]),
     onstatechange: null,
   }),
@@ -268,4 +279,125 @@ if (sentMidi[sentBeforeCompare + 1]?.length !== 123) {
   throw new Error(`Compare Orig expected 123B Packet 2 DT1, got ${sentMidi[sentBeforeCompare + 1]?.length}`);
 }
 
-print(`JP-8000 BOOT, 2-PKT DT1, DYNAMIC OSC1, UPPER/LOWER, FOLLOW-KNOBS & COMPARE PASSED: renderedRows=${totalControls} (60 params + 40 Vel + 40 Rib), sidebarSlots=${slotList.children.length}, ramGroups=${ramSelect.children.length}`);
+// 6. Verify Keyboard MIDI selector, channel-remapped soft-thru, filtering, global persistence & LEDs
+const kbdSelect = elementsById.get('midi-kbd-in');
+const ledKbd = elementsById.get('led-midi-kbd');
+const ledIn = elementsById.get('led-midi-in');
+const ledOut = elementsById.get('led-midi-out');
+
+// Keyboard must NOT auto-match synth name on boot
+if (kbdSelect.value !== '') throw new Error(`Expected Keyboard unselected on boot, got "${kbdSelect.value}"`);
+
+// Select Master Keyboard -> persists globally across all editors
+kbdSelect.value = 'kbd-1';
+kbdSelect.dispatchEvent({ type: 'change' });
+if (storage.get('webmidi-editors-kbd-in-v1') !== 'Master Keyboard') {
+  throw new Error(`Expected global kbd pref "Master Keyboard", got "${storage.get('webmidi-editors-kbd-in-v1')}"`);
+}
+
+// Switch target channel to Ch 5
+chSelect.value = '5';
+chSelect.dispatchEvent({ type: 'change' });
+
+// Clear LED active state before checking blinks
+ledKbd.classList.remove('active');
+ledIn.classList.remove('active');
+ledOut.classList.remove('active');
+
+// Active Sensing on From Synth must NOT blink led-midi-in
+midiInPort.onmidimessage({ data: new Uint8Array([0xfe]) });
+if (ledIn.classList.contains('active')) throw new Error('Active Sensing (0xFE) should not blink From Synth LED');
+
+// Note On, Poly AT, Channel AT, Pitch Bend, Mod Wheel, Sustain -> remapped to Ch 5
+const sentBeforeKbd = sentMidi.length;
+kbdInPort.onmidimessage({ data: new Uint8Array([0x90, 60, 100]) });
+kbdInPort.onmidimessage({ data: new Uint8Array([0xa0, 60, 77]) });
+kbdInPort.onmidimessage({ data: new Uint8Array([0xd0, 50]) });
+kbdInPort.onmidimessage({ data: new Uint8Array([0xe0, 0x00, 0x40]) });
+kbdInPort.onmidimessage({ data: new Uint8Array([0xb0, 1, 90]) });
+kbdInPort.onmidimessage({ data: new Uint8Array([0xb0, 64, 127]) });
+// Dropped: non-perf CC 74, Bank Select CC 0, Program Change, SysEx, Clock
+kbdInPort.onmidimessage({ data: new Uint8Array([0xb0, 74, 12]) });
+kbdInPort.onmidimessage({ data: new Uint8Array([0xb0, 0, 1]) });
+kbdInPort.onmidimessage({ data: new Uint8Array([0xc0, 5]) });
+kbdInPort.onmidimessage({ data: new Uint8Array([0xf0, 0x7e, 0xf7]) });
+kbdInPort.onmidimessage({ data: new Uint8Array([0xf8]) });
+
+const forwarded = sentMidi.slice(sentBeforeKbd);
+const expected = [
+  [0x94, 60, 100],
+  [0xa4, 60, 77],
+  [0xd4, 50],
+  [0xe4, 0x00, 0x40],
+  [0xb4, 1, 90],
+  [0xb4, 64, 127],
+];
+if (JSON.stringify(forwarded) !== JSON.stringify(expected)) {
+  throw new Error(`Keyboard soft-thru mismatch:\n  got:      ${JSON.stringify(forwarded)}\n  expected: ${JSON.stringify(expected)}`);
+}
+if (!ledKbd.classList.contains('active') || !ledOut.classList.contains('active')) {
+  throw new Error('Expected Keyboard and To Synth LEDs to blink active on forwarded note');
+}
+
+// Disconnecting Keyboard while Note 60 & Sustain are held must release both on Ch 5
+const sentBeforeUnplug = sentMidi.length;
+kbdSelect.value = '';
+kbdSelect.dispatchEvent({ type: 'change' });
+if (JSON.stringify(sentMidi.slice(sentBeforeUnplug)) !== JSON.stringify([[0x84, 60, 0], [0xb4, 64, 0]])) {
+  throw new Error(`Expected Note Off + Sustain Off on Keyboard disconnect, got ${JSON.stringify(sentMidi.slice(sentBeforeUnplug))}`);
+}
+
+// Window blur releases held Keyboard notes + sustain and pauses forwarding until refocus
+kbdSelect.value = 'kbd-1';
+kbdSelect.dispatchEvent({ type: 'change' });
+kbdInPort.onmidimessage({ data: new Uint8Array([0x90, 62, 110]) });
+kbdInPort.onmidimessage({ data: new Uint8Array([0xb0, 64, 127]) });
+if (!ledKbd.classList.contains('held') || !ledOut.classList.contains('held')) {
+  throw new Error('Expected Keyboard and To Synth LEDs to show dull-green .held while note/sustain active');
+}
+const sentBeforeBlur = sentMidi.length;
+mockHasFocus = false;
+window.dispatchEvent({ type: 'blur' });
+if (JSON.stringify(sentMidi.slice(sentBeforeBlur)) !== JSON.stringify([[0x84, 62, 0], [0xb4, 64, 0]])) {
+  throw new Error(`Expected Note Off + Sustain Off on window blur, got ${JSON.stringify(sentMidi.slice(sentBeforeBlur))}`);
+}
+if (ledKbd.classList.contains('held') || ledOut.classList.contains('held')) {
+  throw new Error('Expected .held LEDs cleared after window blur');
+}
+const sentWhileBlurred = sentMidi.length;
+kbdInPort.onmidimessage({ data: new Uint8Array([0x90, 67, 100]) });
+if (sentMidi.length !== sentWhileBlurred) {
+  throw new Error('Expected Keyboard note to be ignored while window is unfocused');
+}
+mockHasFocus = true;
+window.dispatchEvent({ type: 'focus' });
+
+// Qwerty Play lights To Synth .held (not Keyboard .held) and releases on <select> pointerdown
+const sentBeforeQwerty = sentMidi.length;
+window.dispatchEvent({ type: 'keydown', key: '/', code: 'Slash', preventDefault() {} });
+if (!ledOut.classList.contains('held') || ledKbd.classList.contains('held')) {
+  throw new Error('Expected Qwerty Play hold to light To Synth .held only');
+}
+document.dispatchEvent({ type: 'pointerdown', target: kbdSelect });
+const qwertySeq = sentMidi.slice(sentBeforeQwerty);
+if (qwertySeq.length !== 2 || qwertySeq[0][0] !== 0x94 || qwertySeq[1][2] !== 0x00) {
+  throw new Error(`Expected Qwerty Note On then Note Off on <select> pointerdown, got ${JSON.stringify(qwertySeq)}`);
+}
+if (ledOut.classList.contains('held')) {
+  throw new Error('Expected To Synth .held cleared after Qwerty release');
+}
+
+// Shared port safety: picking From Synth port as Keyboard preserves both handlers
+kbdSelect.value = 'in-1';
+kbdSelect.dispatchEvent({ type: 'change' });
+ledIn.classList.remove('active', 'ignored');
+const sentBeforeShared = sentMidi.length;
+midiInPort.onmidimessage({ data: new Uint8Array([0x90, 64, 99]) });
+if (JSON.stringify(sentMidi[sentBeforeShared]) !== JSON.stringify([0x94, 64, 99])) {
+  throw new Error('Shared Keyboard + From Synth port failed to forward Note On');
+}
+if (!ledIn.classList.contains('ignored')) {
+  throw new Error('Shared port failed to trigger From Synth blue (.ignored) LED on unused Note On');
+}
+
+print(`JP-8000 BOOT, 2-PKT DT1, DYNAMIC OSC1, UPPER/LOWER, FOLLOW-KNOBS, KEYBOARD THRU & COMPARE PASSED: renderedRows=${totalControls} (60 params + 40 Vel + 40 Rib), sidebarSlots=${slotList.children.length}, ramGroups=${ramSelect.children.length}`);

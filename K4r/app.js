@@ -789,7 +789,7 @@ const engine = createEditorEngine({
 
     onMidiMessage: (ctx, event) => {
       const data = event.data;
-      if (!data || data.length === 0 || data[0] >= 0xf8) return;
+      if (!data || data.length === 0 || data[0] >= 0xf8) return false;
 
       if (data[0] === 0xf0) {
         const single = decodePatchSysEx(data);
@@ -801,7 +801,7 @@ const engine = createEditorEngine({
             : `Single ${code} "${single.patch.name}"${cksumNote}`;
           ctx.logMidi('rx', `Received ${single.isEditBuffer ? '23H' : '20H'} ${label}`, data);
 
-          if (ctx.resolveGroupFetch(single)) return;
+          if (ctx.resolveGroupFetch(single)) return true;
 
           const origin = single.isEditBuffer
             ? { kind: 'editbuf', bank: null, patchNum: null, label: `Edit Buffer${single.patch.name ? ' · ' + single.patch.name : ''}` }
@@ -814,7 +814,7 @@ const engine = createEditorEngine({
             checksumOk: single.checksumOk,
             statusMsg: `Fetched ${label} into Scratch`,
           });
-          return;
+          return true;
         }
 
         const ack = decodeWriteStatusSysEx(data);
@@ -823,11 +823,11 @@ const engine = createEditorEngine({
           if (ack.kind === 'protect' || ack.kind === 'error' || ack.kind === 'nocard') {
             ctx.setActionStatus(ack.message, 'error');
           }
-          return;
+          return true;
         }
 
         ctx.logMidi('rx', `SysEx (${data.length} bytes)`, data);
-        return;
+        return false;
       }
 
       if ((data[0] & 0xf0) === 0xc0 && data.length >= 2) {
@@ -839,6 +839,7 @@ const engine = createEditorEngine({
             : `Multi ${formatSlotCode(Math.floor((pc - 64) / 16), (pc - 64) % 16)}`;
         ctx.logMidi('rx', `Program Change Ch ${ch} -> ${label}`, data);
       }
+      return false;
     },
   },
 

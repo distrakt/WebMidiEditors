@@ -65,11 +65,14 @@ html, body {
   box-shadow:
     0 24px 60px rgba(0, 0, 0, 0.65),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  overflow: hidden;
+  overflow: clip;
 }
 
 /* ==================== TOP BAR ==================== */
 .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -78,6 +81,7 @@ html, body {
   padding: 12px 18px;
   background: linear-gradient(180deg, #21252e 0%, #171a20 100%);
   border-bottom: 2px solid var(--sci-red);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
 }
 
 .brand {
@@ -219,6 +223,42 @@ html, body {
   color: var(--text-secondary);
 }
 
+.midi-port-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.midi-activity-led {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #2b303a;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.midi-activity-led.held {
+  background: rgba(47, 214, 123, 0.36);
+  border-color: rgba(47, 214, 123, 0.52);
+  box-shadow: 0 0 4px rgba(47, 214, 123, 0.22);
+}
+
+.midi-activity-led.ignored {
+  background: #4245ff;
+  border-color: rgba(100, 100, 255, 0.95);
+  box-shadow: 0 0 7px rgba(66, 165, 255, 0.85);
+  transition: none;
+}
+
+.midi-activity-led.active {
+  background: var(--sci-green);
+  border-color: rgba(167, 255, 206, 0.85);
+  box-shadow: 0 0 7px rgba(47, 214, 123, 0.85);
+  transition: none;
+}
+
 .control-group select {
   height: 30px;
   min-width: 155px;
@@ -231,6 +271,21 @@ html, body {
   font-size: 12px;
   font-family: var(--font-sans);
   cursor: pointer;
+}
+
+.midi-bar .control-group:not(.compact) select {
+  min-width: 128px;
+  max-width: 175px;
+}
+
+.midi-bar .btn-icon {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .control-group.compact select {
@@ -632,7 +687,7 @@ html, body {
 
 .kbd-toggle.playing {
   border-color: var(--sci-amber);
-  background: rgba(255, 159, 36, 0.12);
+  background: rgba(100, 200, 100, 0.5);
 }
 
 .kbd-toggle.playing .kbd-led {
@@ -2034,8 +2089,27 @@ input[type="range"].max-slider::-moz-range-thumb {
   color: var(--sci-amber);
 }
 
-.deep-panel { display: none; }
-.deep-panel.active { display: block; }
+.deep-drawer {
+  scroll-margin-top: 76px;
+  overflow-anchor: none;
+}
+
+.deep-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+
+.deep-panel {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.deep-panel.active {
+  visibility: visible;
+  pointer-events: auto;
+}
 
 .deep-grid-2 {
   display: grid;
@@ -2235,6 +2309,7 @@ input[type="range"].max-slider::-moz-range-thumb {
 .monitor-drawer {
   border-top: 1px solid var(--border-strong);
   background: #101217;
+  overflow-anchor: none;
 }
 
 .monitor-drawer summary {

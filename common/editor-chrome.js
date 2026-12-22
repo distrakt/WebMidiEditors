@@ -168,7 +168,9 @@ function renderDeepDive(deepDive) {
       <div class="deep-tabs" role="tablist" aria-label="Deep Dive Sections">
         ${tabBtns}
       </div>
-      ${tabPanels}
+      <div class="deep-panels">
+        ${tabPanels}
+      </div>
     </div>
   </details>`;
 }
@@ -338,16 +340,23 @@ export function renderEditorChromeHtml(driver) {
 
       <div class="midi-bar">
         <div class="control-group">
-          <label for="midi-in">MIDI In</label>
-          <select id="midi-in" title="${esc(chrome.midiInTitle || `Connect to ${synthName} MIDI OUT`)}">
-            <option value="">— No MIDI In —</option>
+          <label class="midi-port-label" for="midi-kbd-in"><span id="led-midi-kbd" class="midi-activity-led" aria-hidden="true"></span>Keyboard</label>
+          <select id="midi-kbd-in" title="${esc(chrome.midiKbdTitle || `External MIDI keyboard controller — forwards performance messages to ${synthName} on the selected channel`)}">
+            <option value="">— No Keyboard —</option>
           </select>
         </div>
 
         <div class="control-group">
-          <label for="midi-out">MIDI Out</label>
+          <label class="midi-port-label" for="midi-in"><span id="led-midi-in" class="midi-activity-led" aria-hidden="true"></span>From Synth</label>
+          <select id="midi-in" title="${esc(chrome.midiInTitle || `Connect to ${synthName} MIDI OUT`)}">
+            <option value="">— No Synth Input —</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <label class="midi-port-label" for="midi-out"><span id="led-midi-out" class="midi-activity-led" aria-hidden="true"></span>To Synth</label>
           <select id="midi-out" title="${esc(chrome.midiOutTitle || `Connect to ${synthName} MIDI IN`)}">
-            <option value="">— No MIDI Out —</option>
+            <option value="">— No Synth Output —</option>
           </select>
         </div>
 
@@ -356,7 +365,11 @@ export function renderEditorChromeHtml(driver) {
           <select id="midi-channel" title="${esc(chrome.midiChannelTitle || `MIDI Channel for ${synthName}`)}"></select>
         </div>
 
-        <button id="btn-refresh-midi" class="btn btn-subtle" title="Re-scan MIDI ports">Refresh</button>
+        <button id="btn-refresh-midi" class="btn btn-subtle btn-icon" title="Re-scan MIDI ports" aria-label="Re-scan MIDI ports">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M13.5 8a5.5 5.5 0 1 1-1.5-3.77M12.1 1.7v2.6H9.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
 
         <div id="midi-status" class="status-pill status-warn" title="Web MIDI status">
           <span class="led"></span>

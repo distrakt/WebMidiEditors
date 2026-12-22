@@ -63,8 +63,12 @@ export function createEditorEngine(driver) {
   const editThrottleMs = midiApi.editThrottleMs ?? 25;
 
   // ==================== APPLICATION STATE ====================
+  const GLOBAL_KBD_PORT_STORAGE_KEY = 'webmidi-editors-kbd-in-v1';
+  const KBD_PERF_CCS = new Set([1, 2, 4, 7, 10, 11, 64, 66, 67, 120, 121, 123]);
+
   const state = {
     midiAccess: null,
+    kbdIn: null,
     midiIn: null,
     midiOut: null,
     channel: defaultChannel,
@@ -98,14 +102,23 @@ export function createEditorEngine(driver) {
   };
 
   const editThrottle = new Map();
+  const kbdHeldNotes = new Map();
+  let kbdSustainChannel = null;
+  let windowFocused =
+    !document.hidden && (typeof document.hasFocus === 'function' ? document.hasFocus() : true);
+  const midiLedTimers = { kbd: null, in: null, out: null };
   let persistTimer = null;
   let followLedTimer = null;
 
   // ==================== DOM REFERENCES ====================
   const nameInputId = meta.nameInputId || 'patch-name-input';
   const el = {
+    midiKbdIn: document.getElementById('midi-kbd-in'),
     midiIn: document.getElementById('midi-in'),
     midiOut: document.getElementById('midi-out'),
+    ledMidiKbd: optById('led-midi-kbd'),
+    ledMidiIn: optById('led-midi-in'),
+    ledMidiOut: optById('led-midi-out'),
     midiChannel: document.getElementById('midi-channel'),
     btnRefreshMidi: document.getElementById('btn-refresh-midi'),
     midiStatus: document.getElementById('midi-status'),
@@ -224,6 +237,22 @@ export function createEditorEngine(driver) {
   }));
 
   // ==================== PERSISTENCE & LOGGING ====================
+  function loadGlobalKbdPortName() {
+    try {
+      return localStorage.getItem(GLOBAL_KBD_PORT_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function saveGlobalKbdPortName(name) {
+    try {
+      localStorage.setItem(GLOBAL_KBD_PORT_STORAGE_KEY, name || '');
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
   function loadPrefs() {
     try {
       return JSON.parse(localStorage.getItem(meta.prefsStorageKey) || '{}') || {};
@@ -281,14 +310,45 @@ export function createEditorEngine(driver) {
     el.actionStatus.className = `toast-slot ${tone}`.trim();
   }
 
-  const logMidi = createMidiLogger(el.midiLog, {
+  function syncHeldMidiLeds() {
+    const extHeld = kbdHeldNotes.size > 0 || kbdSustainChannel !== null;
+    const anyOutHeld = extHeld || Boolean(kbdController?.hasActiveNotes?.());
+    el.ledMidiKbd?.classList.toggle('held', extHeld);
+    el.ledMidiOut?.classList.toggle('held', anyOutHeld);
+  }
+
+  function blinkMidiLed(which, style = 'active') {
+    const led =
+      which === 'kbd' ? el.ledMidiKbd :
+      which === 'in' ? el.ledMidiIn :
+      which === 'out' ? el.ledMidiOut : null;
+    if (!led) return;
+    if (style === 'ignored') {
+      if (!led.classList.contains('active')) led.classList.add('ignored');
+    } else {
+      led.classList.remove('ignored');
+      led.classList.add('active');
+    }
+    if (midiLedTimers[which]) clearTimeout(midiLedTimers[which]);
+    midiLedTimers[which] = setTimeout(() => {
+      midiLedTimers[which] = null;
+      led.classList.remove('active', 'ignored');
+    }, 110);
+  }
+
+  const rawLogMidi = createMidiLogger(el.midiLog, {
     maxEntries: 150,
     compactLongThreshold: meta.logCompactThreshold ?? 18,
   });
 
+  function logMidi(type, message, bytes) {
+    if (type === 'tx') blinkMidiLed('out');
+    rawLogMidi(type, message, bytes);
+  }
+
   function ensureMidiOut() {
     if (!state.midiOut) {
-      setActionStatus(`Select a MIDI Out port first`, 'error');
+      setActionStatus(`Select a To Synth port first`, 'error');
       return false;
     }
     return true;
@@ -298,12 +358,128 @@ export function createEditorEngine(driver) {
     if (!ensureMidiOut()) return false;
     try {
       state.midiOut.send(bytes);
-      if (description) logMidi('tx', description, bytes);
+      blinkMidiLed('out');
+      if (bytes.length >= 2 && (bytes[0] & 0xF0) === 0xB0 && (bytes[1] === 120 || bytes[1] === 121 || bytes[1] === 123)) {
+        kbdHeldNotes.clear();
+        kbdSustainChannel = null;
+        syncHeldMidiLeds();
+      }
+      if (description) rawLogMidi('tx', description, bytes);
       return true;
     } catch (err) {
       logMidi('err', `Send failed: ${err.message}`);
       setActionStatus(`MIDI send error: ${err.message}`, 'error');
       return false;
+    }
+  }
+
+  function isWindowFocused() {
+    if (!windowFocused || document.hidden) return false;
+    if (typeof document.hasFocus === 'function') return document.hasFocus();
+    return true;
+  }
+
+  function releaseKbdNotes(sendPanicCC = false) {
+    let sentAny = false;
+    if (state.midiOut && kbdHeldNotes.size > 0) {
+      for (const [note, ch] of kbdHeldNotes) {
+        try {
+          state.midiOut.send([0x80 | ((ch - 1) & 0x0F), note & 0x7F, 0]);
+          sentAny = true;
+        } catch {
+          // Ignore send failure during port switch
+        }
+      }
+    }
+    kbdHeldNotes.clear();
+    if (state.midiOut && kbdSustainChannel !== null) {
+      try {
+        state.midiOut.send([0xB0 | ((kbdSustainChannel - 1) & 0x0F), 64, 0]);
+        sentAny = true;
+      } catch {
+        // Ignore
+      }
+    }
+    kbdSustainChannel = null;
+    syncHeldMidiLeds();
+    if (sendPanicCC && state.midiOut) {
+      try {
+        state.midiOut.send([0xB0 | ((state.channel - 1) & 0x0F), 123, 0]);
+        sentAny = true;
+      } catch {
+        // Ignore
+      }
+    }
+    if (sentAny) blinkMidiLed('out');
+  }
+
+  function handleKbdMidiMessage(event) {
+    const data = event?.data;
+    if (!data || data.length === 0) return;
+    const status = data[0];
+    if (status >= 0xF0) return; // Drop SysEx, System Common, and Realtime (clock/active sensing)
+    if (!isWindowFocused()) return;
+
+    blinkMidiLed('kbd');
+
+    const type = status & 0xF0;
+    const outStatus = type | ((state.channel - 1) & 0x0F);
+    let outBytes = null;
+
+    if (type === 0x80 && data.length >= 3) {
+      const note = data[1] & 0x7F;
+      const ch = kbdHeldNotes.get(note) ?? state.channel;
+      kbdHeldNotes.delete(note);
+      outBytes = [0x80 | ((ch - 1) & 0x0F), note, data[2] & 0x7F];
+    } else if (type === 0x90 && data.length >= 3) {
+      const note = data[1] & 0x7F;
+      const vel = data[2] & 0x7F;
+      if (vel === 0) {
+        const ch = kbdHeldNotes.get(note) ?? state.channel;
+        kbdHeldNotes.delete(note);
+        outBytes = [0x90 | ((ch - 1) & 0x0F), note, 0];
+      } else if (!state.bankTransferActive) {
+        kbdHeldNotes.set(note, state.channel);
+        outBytes = [outStatus, note, vel];
+      }
+    } else if (type === 0xA0 && data.length >= 3) {
+      if (!state.bankTransferActive) {
+        outBytes = [outStatus, data[1] & 0x7F, data[2] & 0x7F];
+      }
+    } else if (type === 0xB0 && data.length >= 3) {
+      const cc = data[1] & 0x7F;
+      const val = data[2] & 0x7F;
+      if (KBD_PERF_CCS.has(cc)) {
+        if (cc === 120 || cc === 123) {
+          kbdHeldNotes.clear();
+          kbdSustainChannel = null;
+          outBytes = [outStatus, cc, val];
+        } else if (!state.bankTransferActive) {
+          if (cc === 64) {
+            kbdSustainChannel = val >= 64 ? state.channel : null;
+          } else if (cc === 121) {
+            kbdSustainChannel = null;
+          }
+          outBytes = [outStatus, cc, val];
+        }
+      }
+    } else if (type === 0xD0 && data.length >= 2) {
+      if (!state.bankTransferActive) {
+        outBytes = [outStatus, data[1] & 0x7F];
+      }
+    } else if (type === 0xE0 && data.length >= 3) {
+      if (!state.bankTransferActive) {
+        outBytes = [outStatus, data[1] & 0x7F, data[2] & 0x7F];
+      }
+    }
+
+    syncHeldMidiLeds();
+    if (!outBytes || !state.midiOut) return;
+    try {
+      state.midiOut.send(outBytes);
+      blinkMidiLed('out');
+    } catch {
+      // Ignore transient MIDI send failure during hot-unplug
     }
   }
 
@@ -382,7 +558,7 @@ export function createEditorEngine(driver) {
     }, 180);
   }
 
-  function openDeepDiveTab(tabId) {
+  function openDeepDiveTab(tabId, { scroll = true } = {}) {
     if (el.deepDrawer) el.deepDrawer.open = true;
     document.querySelectorAll('.deep-tab').forEach((btn) => {
       const ds = btn.dataset?.tab;
@@ -394,7 +570,7 @@ export function createEditorEngine(driver) {
       const on = panel.id === tabId || panel.id === `tab-${tabId}`;
       panel.classList.toggle('active', on);
     });
-    el.deepDrawer?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    if (scroll) el.deepDrawer?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   }
 
   // ==================== WEB MIDI HOST ====================
@@ -403,6 +579,7 @@ export function createEditorEngine(driver) {
     readyLogMessage: meta.readyLogMessage || undefined,
     portNameMatch: meta.portNameMatch || undefined,
     elements: {
+      midiKbdIn: el.midiKbdIn,
       midiIn: el.midiIn,
       midiOut: el.midiOut,
       btnRefreshMidi: el.btnRefreshMidi,
@@ -411,15 +588,41 @@ export function createEditorEngine(driver) {
     },
     getSavedPortNames: () => {
       const p = loadPrefs();
-      return { inName: p.midiInName, outName: p.midiOutName };
+      return {
+        kbdInName: loadGlobalKbdPortName(),
+        inName: p.midiInName,
+        outName: p.midiOutName,
+      };
     },
-    onMidiMessage: (event) => midiApi.onMidiMessage(ctx, event),
+    onMidiMessage: (event) => {
+      const data = event?.data;
+      const handled = midiApi.onMidiMessage(ctx, event);
+      if (data?.length && data[0] < 0xF8) {
+        blinkMidiLed('in', handled === false ? 'ignored' : 'active');
+      }
+    },
+    onKbdMessage: handleKbdMidiMessage,
     onConnectionChange: (info) => {
+      if (info.kbdChanged) releaseKbdNotes(false);
       state.midiAccess = info.midiAccess;
+      state.kbdIn = info.kbdIn;
       state.midiIn = info.midiIn;
       state.midiOut = info.midiOut;
-      if (info.outChanged) clearEditThrottle();
-      if (info.userInitiated) savePrefs();
+      if (info.outChanged) {
+        kbdHeldNotes.clear();
+        kbdSustainChannel = null;
+        syncHeldMidiLeds();
+        clearEditThrottle();
+      }
+      if (info.userInitiated) {
+        if (info.kbdChanged) saveGlobalKbdPortName(info.kbdIn?.name ?? '');
+        if (info.inChanged || info.outChanged) savePrefs();
+        if (info.kbdIn && info.midiIn && info.kbdIn.id === info.midiIn.id) {
+          setActionStatus(
+            `Keyboard matches From Synth — disable Local Control on ${meta.synthName} to avoid double notes`
+          );
+        }
+      }
       midiApi.onConnectionChange?.(ctx, info);
     },
     logMidi,
@@ -466,6 +669,7 @@ export function createEditorEngine(driver) {
     ensureMidiOut,
     sendRawMidi,
     setStatus: setActionStatus,
+    onActiveChange: syncHeldMidiLeds,
     isBlockingModalOpen: () => {
       const extras = uiApi.extraBlockingModals?.(el) || [];
       return Boolean(
@@ -1116,6 +1320,7 @@ export function createEditorEngine(driver) {
           isGroupStore: true,
         });
         if (!ok) break;
+        blinkMidiLed('out');
         if (sameRange) {
           slot.synced = true;
           slot.synthNeedsClear = false;
@@ -1175,7 +1380,7 @@ export function createEditorEngine(driver) {
     }
     if (!ensureMidiOut()) return;
     if (!state.midiIn) {
-      setActionStatus(`Select a MIDI In port (${meta.synthName} MIDI OUT) to Fetch Group`, 'error');
+      setActionStatus(`Select a From Synth port (${meta.synthName} MIDI OUT) to Fetch Group`, 'error');
       return;
     }
 
@@ -1218,6 +1423,7 @@ export function createEditorEngine(driver) {
         for (let attempt = 0; attempt < maxAttempts && !decoded && !state.bankTransferCancel; attempt++) {
           if (attempt > 0) await sleep(retryDelayMs);
           const waitPromise = waitForGroupSlotReply(sm.addr, timeoutMs);
+          blinkMidiLed('out');
           await midiApi.requestGroupSlot(ctx, sm.addr);
           decoded = await waitPromise;
         }
@@ -1289,7 +1495,7 @@ export function createEditorEngine(driver) {
         }
       } else {
         setActionStatus(
-          `No SysEx responses received — check ${meta.synthName} MIDI OUT -> MIDI In`,
+          `No SysEx responses received — check ${meta.synthName} MIDI OUT → From Synth`,
           'error'
         );
       }
@@ -1571,7 +1777,7 @@ export function createEditorEngine(driver) {
       state.pendingFetchTimer = setTimeout(() => {
         state.pendingFetchTimer = null;
         setActionStatus(
-          `No SysEx reply for ${label} — check ${meta.synthName} MIDI OUT -> MIDI In`,
+          `No SysEx reply for ${label} — check ${meta.synthName} MIDI OUT → From Synth`,
           'error'
         );
         logMidi('err', `Timed out waiting for ${label}`);
@@ -1633,8 +1839,25 @@ export function createEditorEngine(driver) {
     midiHost.bind();
     kbdController.bind();
 
+    window.addEventListener('focus', () => {
+      windowFocused = true;
+    });
+    window.addEventListener('blur', () => {
+      windowFocused = false;
+      releaseKbdNotes(false);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        windowFocused = false;
+        releaseKbdNotes(false);
+      } else if (typeof document.hasFocus !== 'function' || document.hasFocus()) {
+        windowFocused = true;
+      }
+    });
+
     el.midiChannel.addEventListener('change', () => {
       kbdController.releaseAll(false);
+      releaseKbdNotes(false);
       state.channel = Number(el.midiChannel.value) || defaultChannel;
       el.midiChannel.blur();
       savePrefs();
@@ -1759,10 +1982,39 @@ export function createEditorEngine(driver) {
       });
     }
 
-    // Deep Dive Tabs
+    // Deep Dive Tabs & height reservation (prevent vertical lurch on collapse)
     document.querySelectorAll('.deep-tab').forEach((tabBtn) => {
-      tabBtn.addEventListener('click', () => openDeepDiveTab(tabBtn.dataset.tab));
+      tabBtn.addEventListener('click', () => openDeepDiveTab(tabBtn.dataset.tab, { scroll: false }));
     });
+    if (el.deepDrawer) {
+      let reservedDeepHeight = 0;
+      const deepContent = el.deepDrawer.querySelector?.('.deep-content');
+      const deepSummary = el.deepDrawer.querySelector?.('summary');
+
+      // Reserve height synchronously BEFORE <details> removes [open], so the
+      // browser never clamps window.scrollY before the async 'toggle' event fires.
+      deepSummary?.addEventListener('click', () => {
+        if (!document.body?.style) return;
+        if (el.deepDrawer.open) {
+          const h = deepContent?.offsetHeight || 0;
+          if (h > reservedDeepHeight) reservedDeepHeight = h;
+          if (reservedDeepHeight > 0) {
+            document.body.style.paddingBottom = `${reservedDeepHeight}px`;
+          }
+        }
+      });
+
+      el.deepDrawer.addEventListener('toggle', () => {
+        if (!document.body?.style) return;
+        if (el.deepDrawer.open) {
+          document.body.style.paddingBottom = '';
+          const h = deepContent?.offsetHeight || 0;
+          if (h > reservedDeepHeight) reservedDeepHeight = h;
+        } else if (reservedDeepHeight > 0) {
+          document.body.style.paddingBottom = `${reservedDeepHeight}px`;
+        }
+      });
+    }
 
     // Init templates
     for (const tmpl of initTemplates) {
@@ -1834,7 +2086,7 @@ export function createEditorEngine(driver) {
         if (state.midiIn && state.midiOut) {
           await fetchWholeGroupFromHardware({ skipGuard: true });
         } else {
-          setActionStatus(`Switched to ${nextGroup.label} (connect MIDI In & Out to fetch)`);
+          setActionStatus(`Switched to ${nextGroup.label} (connect From & To Synth to fetch)`);
         }
       });
     }
