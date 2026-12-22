@@ -1504,6 +1504,15 @@ html, body {
   align-items: center;
 }
 
+.param-grid-2-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: repeat(var(--col-rows, 6), auto);
+  grid-auto-flow: column;
+  gap: 10px 14px;
+  align-items: center;
+}
+
 .param-slider-row {
   display: flex;
   flex-direction: column;
@@ -1643,6 +1652,8 @@ input[type="range"].max-slider::-moz-range-thumb {
 .subpanel.subpanel-filter .max-slider { --slider-color: var(--sci-cyan); }
 .subpanel.subpanel-lfo .max-slider { --slider-color: var(--sci-amber); }
 .subpanel.subpanel-fx .max-slider { --slider-color: #a78bfa; }
+.module-fx .param-accent-indigo .max-slider,
+.param-accent-indigo .max-slider { --slider-color: #7488ff; }
 
 /* Toggle & Bitmask Switch Buttons */
 .switch-row {
@@ -2071,7 +2082,16 @@ input[type="range"].max-slider::-moz-range-thumb {
   gap: 8px;
 }
 
-.step-grid-header {
+.step-grid-4-header,
+.step-row-4 {
+  display: grid;
+  grid-template-columns: 44px 64px minmax(180px, 1fr) 56px;
+  align-items: center;
+  gap: 10px;
+}
+
+.step-grid-header,
+.step-grid-4-header {
   padding: 0 8px 6px;
   font-size: 10px;
   font-weight: 700;
@@ -2646,10 +2666,15 @@ input[type="range"].max-slider::-moz-range-thumb {
   .osc-tri-layout,
   .filter-layout,
   .param-grid-2,
+  .param-grid-2-col,
   .deep-grid-2,
   .deep-grid-3,
   .browser-split {
     grid-template-columns: 1fr;
+  }
+  .param-grid-2-col {
+    grid-auto-flow: row;
+    grid-template-rows: auto;
   }
   .mod-matrix-header { display: none; }
   .mod-bus-row {
