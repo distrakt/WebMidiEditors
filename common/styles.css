@@ -16,6 +16,7 @@
   --text-primary: #eceff4;
   --text-secondary: #9da6b8;
   --text-muted: #687185;
+  --text-reading: #ffffff;
 
   --sci-red: #e83b28;
   --sci-red-glow: rgba(232, 59, 40, 0.45);
@@ -2605,10 +2606,10 @@ input[type="range"].max-slider::-moz-range-thumb {
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.intro-section p {
+.intro-section p,li {
   margin: 0;
-  font-size: 12.5px;
-  color: var(--text-secondary);
+  font-size: 16px;
+  color: var(--text-reading);
 }
 
 .intro-section p strong {
@@ -2631,7 +2632,7 @@ input[type="range"].max-slider::-moz-range-thumb {
   background: var(--bg-subpanel);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .intro-glossary dt {
@@ -2642,7 +2643,7 @@ input[type="range"].max-slider::-moz-range-thumb {
 
 .intro-glossary dd {
   margin: 0;
-  color: var(--text-secondary);
+  color: var(--text-reading);
 }
 
 /* ==================== RESPONSIVE ==================== */
