@@ -210,6 +210,33 @@ export function createParamControls({
         container.appendChild(btn);
         updaters.set(id, syncToggle);
         rows.set(id, btn);
+      } else if (ctrlType === 'header-toggle') {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'subpanel-toggle-btn';
+        btn.id = domId;
+        btn.title = tip;
+        const onLbl = p.onLabel || 'On';
+        const offLbl = p.offLabel || 'Off';
+        btn.innerHTML = `<span class="param-num param-num-mini">${badgeText}</span><span class="subpanel-toggle-label">${onLbl}</span><span class="toggle-led" aria-hidden="true"></span>`;
+        const badgeEl = btn.querySelector('.param-num');
+        const lblEl = btn.querySelector('.subpanel-toggle-label');
+        wireBadge(badgeEl, id);
+
+        const syncHeaderToggle = (val) => {
+          const on = Boolean(val);
+          btn.classList.toggle('active', on);
+          btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+          if (lblEl) lblEl.textContent = on ? onLbl : offLbl;
+          updateBadge(p, id, badgeEl, val);
+        };
+        btn.addEventListener('click', () =>
+          onChange(id, getValue(id) ? 0 : 1, { immediate: true, keepStash: false, fromBadge: false })
+        );
+
+        container.appendChild(btn);
+        updaters.set(id, syncHeaderToggle);
+        rows.set(id, btn);
       } else if (ctrlType === 'bitmask') {
         const row = document.createElement('div');
         row.className = 'bitmask-row';
@@ -354,6 +381,11 @@ export function createParamControls({
     if (el) el.classList.toggle('hidden', !visible);
   }
 
+  function setDimmed(id, dimmed) {
+    const el = rows.get(id);
+    if (el) el.classList.toggle('param-dimmed', Boolean(dimmed));
+  }
+
   return {
     build,
     syncOne,
@@ -362,5 +394,6 @@ export function createParamControls({
     deleteStash,
     toggleAB,
     setVisible,
+    setDimmed,
   };
 }

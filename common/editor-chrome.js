@@ -49,18 +49,27 @@ function renderSubpanelItem(item) {
 }
 
 function renderSubpanel(sp) {
+  const idAttr = sp.id ? ` id="${esc(sp.id)}"` : '';
   const cls = `subpanel${sp.span ? ' subpanel-span' : ''}${sp.className ? ' ' + sp.className : ''}`;
-  const hasHeaderExtras = Boolean(sp.pillsId || sp.envSvgId);
+  const hasHeaderExtras = Boolean(sp.pillsId || sp.headerSlotId || sp.envSvgId);
+  const rightBits = [
+    sp.pillsId ? `<div class="subpanel-pills" id="${esc(sp.pillsId)}"></div>` : '',
+    sp.headerSlotId ? `<div class="subpanel-header-slot" id="${esc(sp.headerSlotId)}"></div>` : '',
+    sp.envSvgId ? `<svg class="env-preview" id="${esc(sp.envSvgId)}" viewBox="0 0 180 44" aria-hidden="true"></svg>` : '',
+  ]
+    .filter(Boolean)
+    .join('\n        ');
   const headerHtml = hasHeaderExtras
     ? `<div class="subpanel-header">
         <h3 class="subpanel-title">${esc(sp.title)}</h3>
-        ${sp.pillsId ? `<div class="subpanel-pills" id="${esc(sp.pillsId)}"></div>` : ''}
-        ${sp.envSvgId ? `<svg class="env-preview" id="${esc(sp.envSvgId)}" viewBox="0 0 180 44" aria-hidden="true"></svg>` : ''}
+        <div class="subpanel-header-right">
+        ${rightBits}
+        </div>
       </div>`
     : `<h3 class="subpanel-title">${esc(sp.title)}</h3>`;
 
   const bodyHtml = (sp.items || []).map(renderSubpanelItem).join('\n');
-  return `<div class="${esc(cls)}">
+  return `<div class="${esc(cls)}"${idAttr}>
     ${headerHtml}
     ${bodyHtml}
   </div>`;
@@ -90,7 +99,14 @@ function renderModule(mod, idx) {
   </section>`;
 }
 
-function renderDeepBlock(block) {
+function renderDeepBlock(block, idx = 0) {
+  if (block.kind === 'grid') {
+    const inner = (block.blocks || []).map((b, i) => renderDeepBlock(b, i)).join('\n');
+    return `<div class="${esc(block.className || 'deep-grid-2')}">${inner}</div>`;
+  }
+  if (block.kind === 'module') {
+    return renderModule(block, idx);
+  }
   if (block.kind === 'table') {
     const cols = (block.columns || []).map((c) => `<span>${esc(c)}</span>`).join('');
     return `<div class="${esc(block.headerClass)}">${cols}</div>

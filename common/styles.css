@@ -1237,6 +1237,10 @@ html, body {
   padding: 16px 18px;
 }
 
+.deep-panel .synth-grid {
+  padding: 0;
+}
+
 .module {
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
@@ -1322,6 +1326,19 @@ html, body {
   gap: 8px;
 }
 
+.subpanel-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.subpanel-header-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .subpanel-title {
   margin: 0;
   font-size: 10px;
@@ -1338,7 +1355,8 @@ html, body {
   gap: 4px;
 }
 
-.status-pill {
+.subpanel-pills .status-pill {
+  height: auto;
   border: 1px solid rgba(255, 159, 36, 0.45);
   background: rgba(255, 159, 36, 0.12);
   color: var(--sci-amber);
@@ -1347,27 +1365,97 @@ html, body {
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  padding: 1px 6px;
+  padding: 0 5px;
   border-radius: 999px;
   cursor: pointer;
-  line-height: 1.5;
+  line-height: 14px;
   transition: background 0.12s, border-color 0.12s;
 }
 
-.status-pill:hover {
+.subpanel-pills .status-pill:hover {
   background: rgba(255, 159, 36, 0.24);
   border-color: var(--sci-amber);
 }
 
-.status-pill.tone-cyan {
+.subpanel-pills .status-pill.tone-cyan {
   border-color: rgba(72, 184, 240, 0.45);
   background: rgba(72, 184, 240, 0.12);
   color: var(--sci-cyan);
 }
 
-.status-pill.tone-cyan:hover {
+.subpanel-pills .status-pill.tone-cyan:hover {
   background: rgba(72, 184, 240, 0.24);
   border-color: var(--sci-cyan);
+}
+
+.subpanel-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 18px;
+  padding: 0 6px 0 4px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: #171a22;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  line-height: 1;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+
+.subpanel-toggle-btn:hover {
+  border-color: #5b667d;
+  color: var(--text-primary);
+}
+
+.subpanel-toggle-btn .toggle-led {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3a404d;
+  flex-shrink: 0;
+}
+
+.subpanel-toggle-btn[aria-pressed="true"] {
+  border-color: rgba(232, 59, 40, 0.55);
+  background: rgba(232, 59, 40, 0.14);
+  color: var(--text-primary);
+}
+
+.subpanel-toggle-btn[aria-pressed="true"] .toggle-led {
+  background: var(--sci-red);
+  box-shadow: 0 0 6px var(--sci-red);
+}
+
+.subpanel-toggle-btn .param-num-mini {
+  min-width: 0;
+  padding: 0 3px;
+  font-size: 8px;
+  line-height: 12px;
+}
+
+/* Dimmed subpanel state (visual only — controls remain interactive) */
+.subpanel.subpanel-muted > :not(.subpanel-header),
+.subpanel.subpanel-muted > .subpanel-header > .subpanel-title,
+.subpanel.subpanel-muted > .subpanel-header .subpanel-pills,
+.subpanel.subpanel-muted > .subpanel-header .env-preview {
+  opacity: 0.42;
+  transition: opacity 0.15s ease;
+}
+
+.subpanel.subpanel-muted > .subpanel-header .subpanel-header-slot {
+  opacity: 1;
+}
+
+.param-slider-row.param-dimmed .max-slider,
+.param-slider-row.param-dimmed .param-value {
+  opacity: 0.38;
+  transition: opacity 0.15s ease;
 }
 
 .env-preview {
@@ -1548,6 +1636,13 @@ input[type="range"].max-slider::-moz-range-thumb {
 .module-filter .max-slider { --slider-color: var(--sci-cyan); }
 .module-amp .max-slider { --slider-color: var(--sci-green); }
 .module-fx .max-slider { --slider-color: #a78bfa; }
+
+/* Subpanel-level accent overrides (e.g. green envelope subpanel inside an oscillator module) */
+.subpanel.subpanel-osc .max-slider { --slider-color: #f05a3e; }
+.subpanel.subpanel-amp .max-slider { --slider-color: var(--sci-green); }
+.subpanel.subpanel-filter .max-slider { --slider-color: var(--sci-cyan); }
+.subpanel.subpanel-lfo .max-slider { --slider-color: var(--sci-amber); }
+.subpanel.subpanel-fx .max-slider { --slider-color: #a78bfa; }
 
 /* Toggle & Bitmask Switch Buttons */
 .switch-row {

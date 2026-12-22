@@ -106,7 +106,7 @@
   - Hide cross-range storing behind `Option/Alt`-clicking `Store → Synth`, with live label preview (`Store → Synth` ↔ `Store Group To…`) while `Alt` is held.
 - **JSON File Format (Primary, Repo-Diffable):**
   - Plain `.json` files storing group metadata + per-slot `name` (up to 40 mixed-case chars), `notes`, `created`, `updated` ISO timestamps (only bumped when that slot changes), `empty`, and single-line packed lowercase hex `"sysex"` of the complete hardware SysEx frame (`""` when empty).
-- **Hardware quirks:** Respect each synth's real empty-slot, flash-write, bank-select, ACK, slew, and LCD quirks (e.g., MAX volatile RAM; Matrix-1000 Memory Protect + `0AH` Bank Select before `01H` Store + `0DH` Edit Buffer re-assert; Pro-800 FW 1.4.4+, `F0 F7` empty replies, `/empty` sentinel, 11-bit CC + MSB slew delay; Blofeld 180 ms fetch cooldown + retry, 260 ms flash write pacing, no PC immediately after `SNDD` Store). Document quirks clearly in tooltips/modals and `<synth>MidiImplementation.html`.
+- **Hardware quirks:** Respect each synth's real empty-slot, flash-write, bank-select, ACK, slew, and LCD quirks (e.g., MAX volatile RAM; Matrix-1000 Memory Protect + `0AH` Bank Select before `01H` Store + `0DH` Edit Buffer re-assert; Pro-800 FW 1.4.4+, `F0 F7` empty replies, `/empty` sentinel, 11-bit CC + MSB slew delay; Blofeld 180 ms fetch cooldown + retry, 260 ms flash write pacing, no PC immediately after `SNDD` Store; K4/K4r MIDI channel embedded in SysEx header, `s14` source mutes sent via `23H` Edit Buffer since no `10H` param#, `40H`–`43H` Write Complete/Protect ACK). Document quirks clearly in tooltips/modals and `<synth>MidiImplementation.html`.
 
 ## 6. Qwerty Play, Workflow Habits & Planned Work
 
@@ -116,9 +116,9 @@
   - **New files reminder:** Whenever you create any new file, explicitly call it out in your reply so the user can `svn add` it.
   - **Verify after edits:** Run `bash /Users/poly/src/c/Synthestra/Tools/WebMidiEditors/tests/run_all.sh` after code changes.
   - **Planning & design docs:** Store dated architecture/implementation plans in `./planning/YYYY-MM-DD-<topic>.md` (with a date header) so staleness is obvious later.
-  - **All four existing editors (`Max/`, `Matrix1000/`, `Pro800/`, `Blofeld/`) are complete and unified** on `common/editor-engine.js`, `common/editor-chrome.js` (5B data-driven layout, sidebar `Clear` only — `Copy`/`Paste` removed), the Document ↔ Synth filing model, `common/group-sidebar.js`, `createUnsavedGuards()`, and packed-hex `.json` format.
+  - **All five editors (`Max/`, `Matrix1000/`, `Pro800/`, `Blofeld/`, `K4r/`) are complete and unified** on `common/editor-engine.js`, `common/editor-chrome.js` (5B data-driven layout, sidebar `Clear` only — `Copy`/`Paste` removed), the Document ↔ Synth filing model, `common/group-sidebar.js`, `createUnsavedGuards()`, and packed-hex `.json` format.
 - **Planned / next:**
-  - **Kawai K4r Single Editor** (reviewed official MIDI implementation + correction sheet: 64 Internal Singles in 4×16 banks `A-1..D-16`, 140B Edit Buffer `23H`, live Parameter Send `10H`, Write Complete `40H`/Protect `42H` ACK, 121 Single params across 4 Sources + 2 DCFs, 256 waves across 5 categories, Source Mutes `s14` sent via `23H`).
+  - **Kawai K1r** or other future editors.
   - Subtle **About / version + build-date** info readout across all editors (single-file addition in `common/editor-chrome.js`).
   - Optional full-instrument backup / factory `.syx` browser & restore modal (kept cleanly out of the sidebar).
   - `Qwerty Play` layout selector (isomorphic vs. standard piano-row, etc.).
