@@ -6,6 +6,7 @@
 - **Zero-build static web app:** Vanilla HTML, CSS, and ES modules; directly hostable via `python3 -m http.server` or GitHub Pages.
 - **Strictly synth-agnostic `common/` layer** (zero synth names, IDs, or synth-specific conditionals in `common/`):
   - `styles.css` — dark rack-mount `.chassis` with wood side cheeks, red top accent stripe, LEDs, monospace readouts, grid/module/subpanel layout, controls, Hero status pills, two-column sidebar dots, in-place synth status/progress strip, modals, and monitor.
+  - `spec.css` — shared zero-JS, print-friendly stylesheet for per-synth MIDI Implementation & Field Guides (dark header, 6-card summary, TOC, sticky tables, `<pre class="wire">`, `.enum-grid`, `.callout.errata`/`.quirk`/`.tip`).
   - `webmidi-host.js` — Web MIDI SysEx init, port auto-matching, reconnect, status pill, and fallback banner.
   - `bank-store-factory.js` — `localStorage` working group, archive shelf, scratch persistence, `.json` serialization, packed-hex SysEx helpers (`bytesToPackedHex`, `packedHexToBytes`), multi-SysEx stream decoder, and IndexedDB file handle store.
   - `param-controls.js` — slider, toggle, inline toggle+slider, bitmask, segmented, and select builders, `setVisible(id, visible)` for dynamic controls, and 3-state A/B parameter badges.
@@ -18,14 +19,14 @@
   - `kbd-play.js` — `Qwerty Play` keyboard controller, octave shift, `Audition C4`, and `Esc` All Notes Off.
   - `dialogs.js` — shared styled `<dialog>` modal (`createUnsavedDialog`) with optional right-aligned footer checkbox (`.modal-footer-stack`), plus `createUnsavedGuards()` standardizing `guardUnsavedChanges`, `guardUnsavedGroup`, `beforeSave`, `confirmClearSlot`, and `confirmDeleteArchive` across editors (zero native browser `confirm()` popups anywhere).
   - `ui-helpers.js` — ADSR SVG preview renderer and bounded MIDI traffic monitor logger.
-- **Per-synth folder layout:** `<Synth>/index.html` (minimal ~14-line `<div id="editor-root"></div>` entry shell), `<Synth>/<synth>-midi.js` (protocol, parameter table, codec, Init templates), `<Synth>/bank-store.js` (thin config around `createBankStore`), `<Synth>/app.js` (declarative driver + `chrome`/`layout` spec + hardware protocol callbacks calling `createEditorEngine`), and optional `<Synth>/<synth>MidiImplementation.html` (monospace reference documenting hardware quirks).
+- **Per-synth folder layout:** `<Synth>/index.html` (minimal ~14-line `<div id="editor-root"></div>` entry shell), `<Synth>/<synth>-midi.js` (protocol, parameter table, codec, Init templates), `<Synth>/bank-store.js` (thin config around `createBankStore`), `<Synth>/app.js` (declarative driver + `chrome`/`layout` spec + hardware protocol callbacks calling `createEditorEngine`), and `<Synth>/<synth>MidiImplementation.html` (standardized 8-section static HTML reference using `../common/spec.css`: `#sec-1` Memory & Addressing, `#sec-2` Connection & Timing, `#sec-3` Wire Protocol, `#sec-4` Patch Memory Map, `#sec-5` Parameter Table, `#sec-6` Lookup Tables, `#sec-7` Quirks & Errata, `#sec-8` Test Vectors & Init).
 - **Root launcher (`index.html`):** Pure HTML (no inline CSS/JS) reusing `.chassis` / `.btn` from `common/styles.css` with plain `target="webmidi-editor-<synth>"` links, plus a second same-width wood-sided collapsible **Introduction** rack (amber `?` badge + native `<details>` built from `userNotes.txt`). Each editor sets `window.name = 'webmidi-editor-<synth>'` so clicking a launcher focuses an already-open tab.
-- **Offline verification (`tests/`):** Run `bash /Users/poly/src/c/Synthestra/Tools/WebMidiEditors/tests/run_all.sh` after edits. Covers hygiene checks (no native `confirm()`, synth-agnostic `common/*.js`), JSC codec/bank round-trip tests, Python DOM ID/container audits, and headless JSC `boot()` smoke tests for all six editors.
+- **Offline verification (`tests/`):** Run `bash /Users/poly/src/c/Synthestra/Tools/WebMidiEditors/tests/run_all.sh` after edits. Covers hygiene checks (no native `confirm()`, synth-agnostic `common/*.js`), JSC codec/bank round-trip tests, Python DOM ID/container audits, and headless JSC `boot()` smoke tests for all seven editors.
 
 ## 2. Voice Control Philosophy ("Hero" Panel + Full Parameter Coverage)
 
 - **~30–40 "hero" controls above the fold:** Surface the most musically immediate parameters first (oscillators, mix, filter + drive, filter/amp ADSRs, core LFO/mod, built-in FX) so complex synths feel as immediate and fun as the Sequential Circuits MAX.
-- **Every editor must implement all hardware parameters:** Place the remaining parameters (full mod matrices, extra envelopes/LFOs/filters, ramps, tracking gens, arp, hidden menus) in a collapsible **Deep Dive** drawer below the Synth Grid. *(All six editors — `Max/`, `Matrix1000/`, `Pro800/`, `Blofeld/`, `K4r/`, and `DeepMind12/` — implement 100% of their single-patch hardware parameters.)*
+- **Every editor must implement all hardware parameters:** Place the remaining parameters (full mod matrices, extra envelopes/LFOs/filters, ramps, tracking gens, arp, hidden menus) in a collapsible **Deep Dive** drawer below the Synth Grid. *(All seven editors — `Max/`, `Matrix1000/`, `Pro800/`, `Blofeld/`, `K4r/`, `DeepMind12/`, and `JP8000/` — implement 100% of their single-patch hardware parameters.)*
 - **Hero truthfulness for rich/cross-connected synths:** Never let hidden Deep Dive settings silently make a hero slider behave mysteriously on a fetched patch:
   - **Context-aware readouts:** Format hero values using active companion bytes (e.g., `CLK 1/8` when LFO Clocked is on, `48 · Tube` for Filter Drive, `Smp B:14` when a Sample Bank is active).
   - **Non-default Hero status pills (`.status-pill`):** Tiny clickable chips in subpanel headers that stay **invisible on Init patches** and appear only when a hidden parameter is non-default (`F2 ON`, `SERIAL`, `OSC→F2`, `MONO`, `SYNC→O3`, etc.). Clicking any pill opens Deep Dive straight to the relevant tab.
@@ -106,7 +107,7 @@
   - Hide cross-range storing behind `Option/Alt`-clicking `Store → Synth`, with live label preview (`Store → Synth` ↔ `Store Group To…`) while `Alt` is held.
 - **JSON File Format (Primary, Repo-Diffable):**
   - Plain `.json` files storing group metadata + per-slot `name` (up to 40 mixed-case chars), `notes`, `created`, `updated` ISO timestamps (only bumped when that slot changes), `empty`, and single-line packed lowercase hex `"sysex"` of the complete hardware SysEx frame (`""` when empty).
-- **Hardware quirks:** Respect each synth's real empty-slot, flash-write, bank-select, ACK, slew, and LCD quirks (e.g., MAX volatile RAM; Matrix-1000 Memory Protect + `0AH` Bank Select before `01H` Store + `0DH` Edit Buffer re-assert; Pro-800 FW 1.4.4+, `F0 F7` empty replies, `/empty` sentinel, 11-bit CC + MSB slew delay; Blofeld 180 ms fetch cooldown + retry, 260 ms flash write pacing, no PC immediately after `SNDD` Store; K4/K4r MIDI channel embedded in SysEx header, `s14` source mutes sent via `23H` Edit Buffer since no `10H` param#, `40H`–`43H` Write Complete/Protect ACK; DeepMind 12 `00H` App Notify on connect to enable NRPN/SysEx + auto-capture Device ID from `10H`, 7-to-8 packed 245B→280B (`35×8`) SysEx `02H` (291B) / `04H` (289B), 14-bit NRPN `0..241` live edit & Follow Knobs). Document quirks clearly in tooltips/modals and `<synth>MidiImplementation.html`.
+- **Hardware quirks:** Respect each synth's real empty-slot, flash-write, bank-select, ACK, slew, and LCD quirks (e.g., MAX volatile RAM; Matrix-1000 Memory Protect + `0AH` Bank Select before `01H` Store + `0DH` Edit Buffer re-assert; Pro-800 FW 1.4.4+, `F0 F7` empty replies, `/empty` sentinel, 11-bit CC + MSB slew delay; Blofeld 180 ms fetch cooldown + retry, 260 ms flash write pacing, no PC immediately after `SNDD` Store; K4/K4r MIDI channel embedded in SysEx header, `s14` source mutes sent via `23H` Edit Buffer since no `10H` param#, `40H`–`43H` Write Complete/Protect ACK; DeepMind 12 `00H` App Notify on connect to enable NRPN/SysEx + auto-capture Device ID from `10H`, 7-to-8 packed 245B→280B (`35×8`) SysEx `02H` (291B) / `04H` (289B), 14-bit NRPN `0..241` live edit & Follow Knobs; JP-8000 Roland `RQ1`/`DT1` (`41H`, Dev `10H..1FH` default 17, Model `00H 06H`), mandatory 2-packet `DT1` split (`128B + 111B = 239B`, ≥20 ms gap), 7-bit address math, Upper/Lower Temp Patch Edit Buffers, and Follow Knobs via both `DT1` & factory `MODE 2` CCs). Document quirks clearly in tooltips/modals and `<synth>MidiImplementation.html`.
 
 ## 6. Qwerty Play, Workflow Habits & Planned Work
 
@@ -116,10 +117,32 @@
   - **New files reminder:** Whenever you create any new file, explicitly call it out in your reply so the user can `svn add` it.
   - **Verify after edits:** Run `bash /Users/poly/src/c/Synthestra/Tools/WebMidiEditors/tests/run_all.sh` after code changes.
   - **Planning & design docs:** Store dated architecture/implementation plans in `./planning/YYYY-MM-DD-<topic>.md` (with a date header) so staleness is obvious later.
-  - **All six editors (`Max/`, `Matrix1000/`, `Pro800/`, `Blofeld/`, `K4r/`, `DeepMind12/`) are complete and unified** on `common/editor-engine.js`, `common/editor-chrome.js` (5B data-driven layout, sidebar `Clear` only — `Copy`/`Paste` removed), the Document ↔ Synth filing model, `common/group-sidebar.js`, `createUnsavedGuards()`, and packed-hex `.json` format.
+  - **All seven editors (`Max/`, `Matrix1000/`, `Pro800/`, `Blofeld/`, `K4r/`, `DeepMind12/`, `JP8000/`) are complete and unified** on `common/editor-engine.js`, `common/editor-chrome.js` (5B data-driven layout, header badge dropdown, sidebar `Clear` only — `Copy`/`Paste` removed), the Document ↔ Synth filing model, `common/group-sidebar.js`, `createUnsavedGuards()`, and packed-hex `.json` format.
 - **Planned / next:**
   - **Kawai K1r** or other future editors.
   - Subtle **About / version + build-date** info readout across all editors (single-file addition in `common/editor-chrome.js`).
   - Optional full-instrument backup / factory `.syx` browser & restore modal (kept cleanly out of the sidebar).
   - `Qwerty Play` layout selector (isomorphic vs. standard piano-row, etc.).
   - Optional synth-level header mode toggle (`Single` / `Multi` + `Part 1–16`) for multitimbral synths (MAX, Blofeld, K1r, K4r).
+
+## 7. Adding a New Synth (Quick Recipe)
+
+To add a new synthesizer `<Synth>/` without touching `common/`:
+
+1. **Pick the closest protocol template** from the 7 existing editors:
+   - Classic CC + nibblized SysEx + no Edit Buffer → `Max/`
+   - Nibblized SysEx + Bank Select SysEx + Mod Matrix → `Matrix1000/`
+   - 7-to-8 bit-packed SysEx + multi-CC Follow Knobs → `Pro800/`
+   - Unpacked 7-bit SysEx + dynamic FX + Hero status pills + Arp → `Blofeld/`
+   - Channel-in-header SysEx + large ROM wave list + Write ACKs → `K4r/`
+   - Connect handshake + 14-bit NRPN + multi-slot dynamic FX → `DeepMind12/`
+   - Roland `RQ1`/`DT1` + multi-packet split + dynamic parameter labels → `JP8000/`
+2. **Create 5 files inside `<Synth>/`:**
+   - `<Synth>/index.html` — ~14-line `<div id="editor-root"></div>` shell loading `../common/styles.css` and `app.js`.
+   - `<Synth>/<synth>-midi.js` — protocol framing, 100% parameter table, lossless raw byte codec, lookup tables, and 2–3 musical `createInitPatch()` templates.
+   - `<Synth>/bank-store.js` — thin config around `createBankStore(...)` (choose a group size of ~16–20 slots dividing hardware banks cleanly).
+   - `<Synth>/app.js` — declarative driver (`meta`, `chrome.layout`, `bankStore`, `addressing`, `patch`, `params`, `envelopes`, `initTemplates`, `randomize`, `midi`, `dialogs`, `ui`) calling `createEditorEngine(driver).boot()`.
+   - `<Synth>/<synth>MidiImplementation.html` — standardized 8-section static HTML guide (`#sec-1`..`#sec-8`) using `../common/spec.css`.
+3. **Wire the launcher:** Add a `.launcher-row` card with acronym badge dropdown (`Open Editor` + `Open MIDI Spec`) in root `index.html`, and add a row to `README.md`.
+4. **Verify:** Run `bash tests/run_all.sh` (if `tests/` is present; add codec, DOM audit, and headless `boot()` tests for the new synth) and keep `common/` 100% synth-agnostic.
+

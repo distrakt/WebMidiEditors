@@ -313,11 +313,23 @@ export function renderEditorChromeHtml(driver) {
     monitorCfg.headerHtml ||
     `Scratch Patch SysEx Dump${monitorCfg.hasChecksum ? ' &middot; Checksum <code id="sysex-checksum">--</code>' : ''}`;
 
+  const filePrefix = meta.filePrefix || 'synth';
+  const specFile = chrome.midiSpecFile || `${filePrefix}MidiImplementation.html`;
+
   return `<div class="chassis">
     <!-- TOP BRAND & MIDI CONNECTION BAR -->
     <header class="topbar">
       <div class="brand">
-        <div class="brand-badge" aria-hidden="true">${esc(chrome.brandBadge)}</div>
+        <details class="badge-menu" id="brand-badge-menu">
+          <summary class="badge-menu-trigger" title="${esc(synthName)} links (All Editors, MIDI Spec)">
+            <span class="brand-badge" aria-hidden="true">${esc(chrome.brandBadge)}</span>
+            <span class="badge-caret" aria-hidden="true">&#9662;</span>
+          </summary>
+          <div class="badge-menu-popover" role="menu">
+            <a class="badge-menu-item" role="menuitem" href="../index.html" target="webmidi-editors-index">All Editors</a>
+            <a class="badge-menu-item" role="menuitem" href="./${esc(specFile)}" target="webmidi-spec-${esc(filePrefix)}">Open MIDI Spec</a>
+          </div>
+        </details>
         <div class="brand-text">
           <h1>${esc(chrome.brandPrefix)} <span class="accent">${esc(chrome.brandAccent)}</span></h1>
           <p class="subtitle">${esc(chrome.subtitle)}${fwHtml}</p>
@@ -650,5 +662,27 @@ export function mountEditorChrome(driver, rootEl = document.getElementById('edit
     throw new Error('mountEditorChrome: missing #editor-root container');
   }
   rootEl.innerHTML = renderEditorChromeHtml(driver);
+
+  const badgeMenu = document.getElementById('brand-badge-menu');
+  if (badgeMenu) {
+    const summary = badgeMenu.querySelector?.('summary');
+    summary?.addEventListener('click', () => summary.blur?.());
+    badgeMenu.addEventListener('click', (e) => {
+      if (e.target?.closest?.('.badge-menu-item')) {
+        badgeMenu.open = false;
+      }
+    });
+    document.addEventListener('click', (e) => {
+      if (badgeMenu.open && !badgeMenu.contains?.(e.target)) {
+        badgeMenu.open = false;
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && badgeMenu.open) {
+        badgeMenu.open = false;
+      }
+    });
+  }
+
   return rootEl;
 }

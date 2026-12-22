@@ -27,6 +27,7 @@ export function createParamControls({
   const paramById = new Map(parameters.map((p) => [getId(p), p]));
   const updaters = new Map();
   const rows = new Map();
+  const labelSpans = new Map();
   const stashedEdits = new Map();
 
   function updateBadge(p, id, badgeEl, displayedVal) {
@@ -104,8 +105,13 @@ export function createParamControls({
         const nameEl = document.createElement('label');
         nameEl.className = 'param-name';
         nameEl.htmlFor = domId;
-        nameEl.innerHTML = `<span class="param-num">${badgeText}</span><span>${p.shortName}</span>`;
-        const badgeEl = nameEl.querySelector('.param-num');
+        const badgeEl = document.createElement('span');
+        badgeEl.className = 'param-num';
+        badgeEl.textContent = badgeText;
+        const textSpan = document.createElement('span');
+        textSpan.textContent = p.shortName;
+        nameEl.append(badgeEl, textSpan);
+        labelSpans.set(id, textSpan);
         wireBadge(badgeEl, id);
 
         const valSpan = document.createElement('span');
@@ -386,6 +392,11 @@ export function createParamControls({
     if (el) el.classList.toggle('param-dimmed', Boolean(dimmed));
   }
 
+  function setLabel(id, text) {
+    const span = labelSpans.get(id);
+    if (span) span.textContent = text;
+  }
+
   return {
     build,
     syncOne,
@@ -395,5 +406,6 @@ export function createParamControls({
     toggleAB,
     setVisible,
     setDimmed,
+    setLabel,
   };
 }

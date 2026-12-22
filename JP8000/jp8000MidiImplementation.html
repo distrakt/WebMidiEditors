@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Roland JP-8000 — MIDI Implementation &amp; Field Guide</title>
+  <meta name="description" content="Standardized MIDI implementation, 239-byte Roland RQ1/DT1 2-packet SysEx spec, dynamic OSC 1 table, 40 Velocity &amp; Ribbon Assign targets, and MODE 2 CC map for the Roland JP-8000." />
+  <link rel="stylesheet" href="../common/spec.css" />
+</head>
+<body>
+  <article class="spec-sheet">
+    <header class="spec-header">
+      <div class="spec-header-top">
+        <div class="spec-badge" aria-hidden="true">JP8K</div>
+        <div class="spec-title-wrap">
+          <p class="spec-eyebrow">MIDI IMPLEMENTATION &amp; FIELD GUIDE</p>
+          <h1>Roland JP-8000</h1>
+          <p class="spec-subtitle">8-Voice Super Saw Analog Modeling Synthesizer (1996)</p>
+        </div>
+        <div class="spec-header-actions">
+          <a class="spec-back-link" href="./index.html" target="webmidi-editor-jp8000">Open Editor</a>
+          <a class="spec-back-link" href="../index.html" target="webmidi-editors-index">All Synths</a>
+        </div>
+      </div>
+      <div class="spec-meta-row"><span><strong>Source:</strong> Roland JP-8000 Owner&#x27;s Manual Appendices (pp. 111–129, MIDI Impl v1.00, Oct 1996)</span><span><strong>Verified:</strong> WebMidiEditors RQ1/DT1 2-packet codec &amp; boot verification</span></div>
+    </header>
+    <div class="spec-body">
+      <div class="spec-facts"><div class="fact-card"><div class="fact-label">Mfr / Model ID</div><div class="fact-value">41H / 00H 06H (Roland)</div><div class="fact-sub">Dev ID 10H..1FH (default 10H = 17)</div></div><div class="fact-card"><div class="fact-label">Memory</div><div class="fact-value">128 User + 128 Preset</div><div class="fact-sub">U:A11–U:B88 (8×16) · CC0=80/81</div></div><div class="fact-card"><div class="fact-label">Edit Buffer</div><div class="fact-value">Temp Upper &amp; Lower</div><div class="fact-sub">01 00 40 00 (Upr) / 01 00 42 00 (Lwr)</div></div><div class="fact-card"><div class="fact-label">Live Edit</div><div class="fact-value">13B/14B DT1 (12H)</div><div class="fact-sub">Follow Knobs via DT1 + MODE 2 CCs</div></div><div class="fact-card"><div class="fact-label">Patch Payload</div><div class="fact-value">239B (01 6FH) → 263B</div><div class="fact-sub">2 DT1 pkts (128B+111B), &gt;=20 ms gap</div></div><div class="fact-card"><div class="fact-label">Checksum</div><div class="fact-value">(128 - sum%128) &amp; 7FH</div><div class="fact-sub">Standard Roland address+data checksum</div></div></div>
+      <nav class="spec-toc" aria-label="Document sections"><a href="#sec-1">1. Memory &amp; Addressing</a><a href="#sec-2">2. Connection &amp; Timing</a><a href="#sec-3">3. Wire Protocol</a><a href="#sec-4">4. Patch Memory Map</a><a href="#sec-5">5. Parameter Table</a><a href="#sec-6">6. Lookup Tables</a><a href="#sec-7">7. Quirks &amp; Errata</a><a href="#sec-8">8. Test Vectors &amp; Init</a></nav>
+      <section class="spec-section" id="sec-1">
+  <h2><span class="sec-num">1.</span> Memory Architecture &amp; Slot Addressing</h2>
+  
+<p>The Roland JP-8000 (1996) is an 8-voice, 2-part (Upper/Lower) Analog Modeling synthesizer famous for its 7-oscillator <strong>Super Saw</strong>, Feedback Oscillator, Cross Modulation, Multimode Filter, 12-type Chorus/Flanger/Phaser, Stereo Delay, and Ribbon Controller.</p>
+<div class="table-wrap"><table class="spec-table">
+  <thead><tr><th>Region</th><th>Slots</th><th>SysEx Base Address</th><th>Bank Select / PC</th></tr></thead>
+  <tbody>
+    <tr><td>User Patches</td><td class="mono">U:A11 – U:B88 (128)</td><td class="mono">02 00 00 00 .. 02 01 7E 00 (stride 00 00 02 00)</td><td class="mono">CC 0=80, CC 32=0, PC 0..127</td></tr>
+    <tr><td>Preset Patches (ROM)</td><td class="mono">P:A11 – P:B88 (128)</td><td class="mono">Read-only (no direct RQ1 address)</td><td class="mono">CC 0=81, CC 32=0, PC 0..127</td></tr>
+    <tr><td>Temp Patch (Upper)</td><td class="mono">Live Edit Buffer</td><td class="mono">01 00 40 00 (size 00 00 01 6F = 239B)</td><td>Auditions immediately via DT1</td></tr>
+    <tr><td>Temp Patch (Lower)</td><td class="mono">Live Edit Buffer</td><td class="mono">01 00 42 00 (size 00 00 01 6F = 239B)</td><td>Used in Dual / Split Performances</td></tr>
+  </tbody>
+</table></div>
+<p><strong>User Patch Addressing Formula (<code>idx = 0..127</code>):</strong> Display code uses Roland octal-style numbering (Bank <code>A</code>/<code>B</code>, tens <code>1..8</code>, ones <code>1..8</code>: <code>A11..A88, B11..B88</code>). SysEx address is <code>[0x02, (idx &gt;&gt; 6) &amp; 1, (idx &amp; 0x3F) &lt;&lt; 1, 0x00]</code>.</p>
+
+</section>
+<section class="spec-section" id="sec-2">
+  <h2><span class="sec-num">2.</span> Connection Prerequisites, Handshake &amp; Timing</h2>
+  
+<ul>
+  <li><strong>Device ID:</strong> Range <code>17..32</code> (<code>10H..1FH</code>); factory default is <strong><code>17</code> (<code>10H</code>)</strong> — NOT <code>00H</code>! Auto-capture from incoming DT1 dumps.</li>
+  <li><strong>Rx Exclusive SW = ON:</strong> Required in <code>[MIDI SW]</code> for all RQ1/DT1 SysEx reception.</li>
+  <li><strong>Tx/Rx Edit SW = ON &amp; Edit Mode = MODE 2 (Factory Default):</strong> Front-panel knobs transmit standard MIDI CCs (p. 116) while switches/types transmit DT1 SysEx; listening to both gives full Follow Knobs.</li>
+</ul>
+<div class="table-wrap"><table class="spec-table">
+  <thead><tr><th>Operation</th><th>Recommended Pacing</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td>2-Packet Patch DT1 Split</td><td class="mono">&gt;= 30 ms between pkt 1 &amp; 2</td><td><strong>Mandatory (p. 120):</strong> Roland requires &gt;= 20 ms between successive DT1 packets &lt;= 128B.</td></tr>
+    <tr><td>Live Parameter DT1</td><td class="mono">22 ms throttle</td><td>13B (1-byte param) or 14B (2-byte Ribbon/Velocity assign) directly to Temp Upper/Lower.</td></tr>
+    <tr><td>Bulk Group Fetch (16 slots)</td><td class="mono">120 ms gap · 1500 ms timeout · 2 retries</td><td>Each 16B RQ1 returns 2 DT1 packets (140B + 123B) for reassembly.</td></tr>
+    <tr><td>Bulk Group Store (16 slots)</td><td class="mono">140 ms / slot (+ 35 ms pkt gap)</td><td>Cleanly writes all 16 User Patch slots without triggering <em>MIDI Buff. Full!</em>.</td></tr>
+  </tbody>
+</table></div>
+
+</section>
+<section class="spec-section" id="sec-3">
+  <h2><span class="sec-num">3.</span> Wire Protocol — SysEx &amp; MIDI Messages</h2>
+  
+<p>Roland Mfr ID = <code>41H</code>, Device ID = <code>10H..1FH</code> (default <code>10H</code> = Dev 17), JP-8000 Model ID = <code>00H 06H</code> (2 bytes). All data and address bytes are 7-bit clean (<code>00H..7FH</code>).</p>
+<pre class="wire"><span class="cm">1) RQ1 — Data Request 1 (Host -&gt; JP-8000, 16 bytes) — size = 00 00 01 6F (239 bytes)</span>
+<span class="hi">F0 41</span> &lt;dev&gt; <span class="hi">00 06 11</span> &lt;aa bb cc dd&gt; <span class="hi">00 00 01 6F</span> &lt;cksum&gt; <span class="hi">F7</span>
+<span class="cm">   JP-8000 replies with TWO DT1 packets: 128B at +00 00, then 111B at +01 00!</span>
+
+<span class="cm">2) DT1 — Full Patch Dump (Mandatory 2-Packet Split: 140B + 123B = 263B total, &gt;=20 ms gap)</span>
+Pkt 1 (140B): <span class="hi">F0 41</span> &lt;dev&gt; <span class="hi">00 06 12</span> &lt;aa bb cc 00&gt; &lt;128B: raw[0..127]&gt;   &lt;cksum&gt; <span class="hi">F7</span>
+Pkt 2 (123B): <span class="hi">F0 41</span> &lt;dev&gt; <span class="hi">00 06 12</span> &lt;aa bb cc+1 00&gt; &lt;111B: raw[128..238]&gt; &lt;cksum&gt; <span class="hi">F7</span>
+
+<span class="cm">3) DT1 — Live Single-Parameter Edit (13B for 1B param, 14B for 2B Ribbon/Vel param)</span>
+<span class="hi">F0 41</span> &lt;dev&gt; <span class="hi">00 06 12 01 00</span> &lt;40H+hi&gt; &lt;lo&gt; &lt;val...&gt; &lt;cksum&gt; <span class="hi">F7</span>
+<span class="cm">   (Replace 40H with 42H to target Performance Temporary Lower Patch!)</span>
+
+<span class="cm">4) Bank Select &amp; Program Change</span>
+User Patch:   <span class="hi">Bn 00 50   Bn 20 00   Cn</span> &lt;0..127&gt;   <span class="cm">// CC0=80 (50H)</span>
+Preset Patch: <span class="hi">Bn 00 51   Bn 20 00   Cn</span> &lt;0..127&gt;   <span class="cm">// CC0=81 (51H)</span></pre>
+<h3>Roland Checksum Algorithm (Manual p. 127)</h3>
+<pre class="wire">sum = (addr[0] + addr[1] + addr[2] + addr[3] + sum(data_or_size_bytes)) &amp; 0x7F
+checksum = (128 - sum) &amp; 0x7F   <span class="cm">// wraps 128 -&gt; 0 so (sum + checksum) % 128 == 0</span></pre>
+
+</section>
+<section class="spec-section" id="sec-4">
+  <h2><span class="sec-num">4.</span> Raw Patch Memory Map (239 Bytes = 01 6FH)</h2>
+  
+<div class="table-wrap"><table class="spec-table">
+  <thead><tr><th>7-Bit Addr Offset</th><th>Raw Index</th><th>Size</th><th>Section Contents (239 Bytes = 01 6FH)</th></tr></thead>
+  <tbody>
+    <tr><td class="mono">00 00 .. 00 0F</td><td class="mono">0 .. 15</td><td class="mono">16 B</td><td><strong>Patch Name</strong> — 16-byte space-padded ASCII (<code>20H..7DH</code>).</td></tr>
+    <tr><td class="mono">00 10 .. 00 49</td><td class="mono">16 .. 73</td><td class="mono">58 B</td><td><strong>Core Voice Parameters:</strong> LFO 1 &amp; 2, OSC Common/Pitch Env, OSC 1, OSC 2, Filter + Env, Amp + Pan + Env, Tone EQ, Chorus, Delay, Bend/Porta/Mono/Legato/Shift.</td></tr>
+    <tr><td class="mono">00 4A .. 01 17</td><td class="mono">74 .. 151</td><td class="mono">78 B</td><td><strong>Ribbon Assign Targets 1–39</strong> (39 × 2-byte signed <code>00..01, 00..7F</code> centered at <code>00 7FH</code>). Packet 1 ends at <code>00 7F</code> (idx 127)!</td></tr>
+    <tr><td class="mono">01 18 .. 01 1A</td><td class="mono">152 .. 154</td><td class="mono">3 B</td><td><code>01 18</code> Ribbon Bend Switch (0..1) + <code>01 19..1A</code> Ribbon Assign Target 40 (Portamento Time).</td></tr>
+    <tr><td class="mono">01 1B .. 01 6B</td><td class="mono">155 .. 235</td><td class="mono">81 B</td><td><code>01 1B</code> Velocity Switch (0..1) + <strong>Velocity Assign Targets 1–40</strong> (40 × 2-byte signed pairs).</td></tr>
+    <tr><td class="mono">01 6C .. 01 6E</td><td class="mono">236 .. 238</td><td class="mono">3 B</td><td><strong>Active Indicators:</strong> Bender (<code>01 6C</code>), Velocity (<code>01 6D</code>), Ribbon (<code>01 6E</code>).</td></tr>
+  </tbody>
+</table></div>
+
+</section>
+<section class="spec-section" id="sec-5">
+  <h2><span class="sec-num">5.</span> Complete Parameter Table (60 Direct Params + 80 Mod Targets)</h2>
+  
+<p>All 60 direct Patch parameters (58 core voice + Velocity Switch + Ribbon Bend Switch) plus the 80 two-byte Velocity/Ribbon modulation targets and 3 Active Indicators = <strong>100% of all 239 bytes</strong>.</p>
+<div class="table-wrap"><table class="spec-table">
+  <thead><tr><th>Offset (Idx)</th><th>Live Control</th><th>Parameter</th><th>Range</th><th>Encoding</th><th>Values / Notes</th></tr></thead>
+  <tbody><tr class="group-row"><td colspan="6">Oscillator 1 (Hero)</td></tr><tr><td class="mono">00 1EH (30)</td><td class="mono">DT1 (12H)</td><td>OSC 1 Waveform</td><td class="mono">0..6</td><td class="mono">7-bit unsigned</td><td>0:Super Saw, 1:Tri Mod, 2:Noise, 3:Feedback, 4:Sqr (PWM), 5:Saw, 6:Tri — JP-8000 Super Saw, Tri Mod, Noise, Feedback Osc, Square, Saw, Tri</td></tr><tr><td class="mono">00 1FH (31)</td><td class="mono">DT1 + CC 4</td><td>OSC 1 Control 1</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td>Context-dependent: Super Saw Detune, Tri Mod Depth, Feedback Harmonics, Square PW</td></tr><tr><td class="mono">00 20H (32)</td><td class="mono">DT1 + CC 76</td><td>OSC 1 Control 2</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td>Context-dependent: Super Saw Mix, Noise Reso, Feedback Amt, Square PWM</td></tr><tr class="group-row"><td colspan="6">Oscillator 2 (Hero)</td></tr><tr><td class="mono">00 21H (33)</td><td class="mono">DT1 (12H)</td><td>OSC 2 Waveform</td><td class="mono">0..2</td><td class="mono">7-bit unsigned</td><td>0:Sqr (PWM), 1:Tri, 2:Saw — OSC 2 waveform (Sqr, Tri, Saw — manual p. 123)</td></tr><tr><td class="mono">00 22H (34)</td><td class="mono">DT1 (12H)</td><td>OSC 2 Sync</td><td class="mono">0..1</td><td class="mono">7-bit unsigned</td><td>Hard-sync OSC 2 to OSC 1</td></tr><tr><td class="mono">00 23H (35)</td><td class="mono">DT1 + CC 21</td><td>OSC 2 Range</td><td class="mono">0..50</td><td class="mono">Bipolar</td><td>-WIDE, -24..+24 semitones, or +WIDE</td></tr><tr><td class="mono">00 24H (36)</td><td class="mono">DT1 + CC 77</td><td>OSC 2 Fine / Wide</td><td class="mono">0..100</td><td class="mono">Bipolar</td><td>-50..+50 cents (or -4..+4 octaves when Range is ±WIDE)</td></tr><tr><td class="mono">00 25H (37)</td><td class="mono">DT1 + CC 78</td><td>OSC 2 Pulse Width</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 26H (38)</td><td class="mono">DT1 + CC 79</td><td>OSC 2 PWM Depth</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr class="group-row"><td colspan="6">OSC Common, X-Mod &amp; Pitch Env (Hero)</td></tr><tr><td class="mono">00 17H (23)</td><td class="mono">DT1 + CC 8</td><td>Oscillator Balance</td><td class="mono">0..127</td><td class="mono">Bipolar (64=0)</td><td>-64 = OSC 1 only, 0 = 50/50, +63 = OSC 2 only</td></tr><tr><td class="mono">00 15H (21)</td><td class="mono">DT1 (12H)</td><td>Ring Modulator</td><td class="mono">0..1</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 16H (22)</td><td class="mono">DT1 + CC 70</td><td>Cross Mod Depth</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td>OSC 2 → OSC 1 linear FM / cross modulation</td></tr><tr><td class="mono">00 18H (24)</td><td class="mono">DT1 (12H)</td><td>OSC Mod Dest</td><td class="mono">0..2</td><td class="mono">7-bit unsigned</td><td>0:OSC 1+2, 1:OSC 2, 2:X-Mod</td></tr><tr><td class="mono">00 19H (25)</td><td class="mono">DT1 + CC 18</td><td>Pitch LFO 1 Depth</td><td class="mono">0..127</td><td class="mono">Bipolar (64=0)</td><td></td></tr><tr><td class="mono">00 1BH (27)</td><td class="mono">DT1 + CC 25</td><td>OSC Env Depth</td><td class="mono">0..127</td><td class="mono">Bipolar (64=0)</td><td></td></tr><tr><td class="mono">00 1CH (28)</td><td class="mono">DT1 + CC 26</td><td>OSC Env Attack</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 1DH (29)</td><td class="mono">DT1 + CC 27</td><td>OSC Env Decay</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr class="group-row"><td colspan="6">Amplifier Envelope (Hero)</td></tr><tr><td class="mono">00 36H (54)</td><td class="mono">DT1 + CC 73</td><td>Amp Env Attack</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 37H (55)</td><td class="mono">DT1 + CC 75</td><td>Amp Env Decay</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 38H (56)</td><td class="mono">DT1 + CC 31</td><td>Amp Env Sustain</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 39H (57)</td><td class="mono">DT1 + CC 72</td><td>Amp Env Release</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr class="group-row"><td colspan="6">Amplifier &amp; Pan (Hero)</td></tr><tr><td class="mono">00 33H (51)</td><td class="mono">DT1 + CC 7</td><td>Amplifier Level</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 3AH (58)</td><td class="mono">DT1 (12H)</td><td>Auto / Manual Pan</td><td class="mono">0..2</td><td class="mono">7-bit unsigned</td><td>0:Off, 1:Auto Pan, 2:Manual Pan</td></tr><tr><td class="mono">00 34H (52)</td><td class="mono">DT1 + CC 80</td><td>Amp LFO 1 / Pan</td><td class="mono">0..127</td><td class="mono">Bipolar (64=0)</td><td>Amp LFO 1 depth (or Pan position/depth when Pan Mode is On)</td></tr><tr class="group-row"><td colspan="6">Keyboard, Portamento &amp; Pitch Bend (Hero)</td></tr><tr><td class="mono">00 47H (71)</td><td class="mono">DT1 (12H)</td><td>Mono Mode</td><td class="mono">0..1</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 48H (72)</td><td class="mono">DT1 (12H)</td><td>Legato Mode</td><td class="mono">0..1</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 45H (69)</td><td class="mono">DT1 (12H)</td><td>Portamento</td><td class="mono">0..1</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 46H (70)</td><td class="mono">DT1 + CC 5</td><td>Portamento Time</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 49H (73)</td><td class="mono">DT1 (12H)</td><td>Oscillator Shift</td><td class="mono">0..4</td><td class="mono">7-bit unsigned</td><td>0:-2 Oct, 1:-1 Oct, 2:0 Oct, 3:+1 Oct, 4:+2 Oct</td></tr><tr><td class="mono">00 43H (67)</td><td class="mono">DT1 (12H)</td><td>Bend Range Up</td><td class="mono">0..24</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 44H (68)</td><td class="mono">DT1 (12H)</td><td>Bend Range Down</td><td class="mono">0..24</td><td class="mono">7-bit unsigned</td><td></td></tr><tr class="group-row"><td colspan="6">LFO 1 (Hero)</td></tr><tr><td class="mono">00 10H (16)</td><td class="mono">DT1 (12H)</td><td>LFO 1 Waveform</td><td class="mono">0..3</td><td class="mono">7-bit unsigned</td><td>0:Tri, 1:Saw, 2:Sqr, 3:S&amp;H</td></tr><tr><td class="mono">00 11H (17)</td><td class="mono">DT1 + CC 16</td><td>LFO 1 Rate</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 12H (18)</td><td class="mono">DT1 + CC 20</td><td>LFO 1 Fade</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr class="group-row"><td colspan="6">LFO 2 (Hero)</td></tr><tr><td class="mono">00 13H (19)</td><td class="mono">DT1 + CC 17</td><td>LFO 2 Rate</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 14H (20)</td><td class="mono">DT1 (12H)</td><td>LFO 2 Depth Select</td><td class="mono">0..2</td><td class="mono">7-bit unsigned</td><td>0:Pitch, 1:Filter, 2:Amp — Front-panel Depth knob select</td></tr><tr><td class="mono">00 1AH (26)</td><td class="mono">DT1 + CC 22</td><td>Pitch LFO 2 Depth</td><td class="mono">0..127</td><td class="mono">Bipolar (64=0)</td><td></td></tr><tr><td class="mono">00 2DH (45)</td><td class="mono">DT1 + CC 23</td><td>Filter LFO 2 Depth</td><td class="mono">0..127</td><td class="mono">Bipolar (64=0)</td><td></td></tr><tr><td class="mono">00 35H (53)</td><td class="mono">DT1 + CC 24</td><td>Amp LFO 2 Depth</td><td class="mono">0..127</td><td class="mono">Bipolar (64=0)</td><td></td></tr><tr class="group-row"><td colspan="6">Multimode Filter (Hero)</td></tr><tr><td class="mono">00 27H (39)</td><td class="mono">DT1 (12H)</td><td>Filter Type</td><td class="mono">0..2</td><td class="mono">7-bit unsigned</td><td>0:HPF, 1:BPF, 2:LPF</td></tr><tr><td class="mono">00 28H (40)</td><td class="mono">DT1 (12H)</td><td>Filter Slope</td><td class="mono">0..1</td><td class="mono">7-bit unsigned</td><td>0:-12 dB, 1:-24 dB</td></tr><tr><td class="mono">00 29H (41)</td><td class="mono">DT1 + CC 74</td><td>Filter Cutoff</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 2AH (42)</td><td class="mono">DT1 + CC 71</td><td>Filter Resonance</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 2BH (43)</td><td class="mono">DT1 + CC 30</td><td>Filter Key Follow</td><td class="mono">0..127</td><td class="mono">Bipolar (64=0)</td><td></td></tr><tr><td class="mono">00 2CH (44)</td><td class="mono">DT1 + CC 19</td><td>Filter LFO 1 Depth</td><td class="mono">0..127</td><td class="mono">Bipolar (64=0)</td><td></td></tr><tr><td class="mono">00 2EH (46)</td><td class="mono">DT1 + CC 81</td><td>Filter Env Depth</td><td class="mono">0..127</td><td class="mono">Bipolar (64=0)</td><td></td></tr><tr class="group-row"><td colspan="6">Filter Envelope (Hero)</td></tr><tr><td class="mono">00 2FH (47)</td><td class="mono">DT1 + CC 82</td><td>Filter Env Attack</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 30H (48)</td><td class="mono">DT1 + CC 83</td><td>Filter Env Decay</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 31H (49)</td><td class="mono">DT1 + CC 28</td><td>Filter Env Sustain</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 32H (50)</td><td class="mono">DT1 + CC 29</td><td>Filter Env Release</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr class="group-row"><td colspan="6">Tone Control 2-Band EQ (Hero)</td></tr><tr><td class="mono">00 3BH (59)</td><td class="mono">DT1 + CC 92</td><td>Tone Control Bass</td><td class="mono">0..127</td><td class="mono">Bipolar (64=0)</td><td></td></tr><tr><td class="mono">00 3CH (60)</td><td class="mono">DT1 + CC 95</td><td>Tone Control Treble</td><td class="mono">0..127</td><td class="mono">Bipolar (64=0)</td><td></td></tr><tr class="group-row"><td colspan="6">Multi-FX Chorus / Flanger / Phaser (Hero)</td></tr><tr><td class="mono">00 3DH (61)</td><td class="mono">DT1 (12H)</td><td>Chorus Type</td><td class="mono">0..11</td><td class="mono">7-bit unsigned</td><td>0:Super Chorus Slw, 1:Super Chorus Mid, 2:Super Chorus Fst, 3:Super Chorus Clr, 4:Flanger Slow, 5:Flanger Deep, 6:Flanger Fast, 7:Deep Phasing Slw, 8:Jet Phasing, 9:Twisting, 10:Freeze Phase 1, 11:Freeze Phase 2</td></tr><tr><td class="mono">00 3EH (62)</td><td class="mono">DT1 + CC 93</td><td>Chorus Level</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr class="group-row"><td colspan="6">Stereo / Mono Delay (Hero)</td></tr><tr><td class="mono">00 3FH (63)</td><td class="mono">DT1 (12H)</td><td>Delay Type</td><td class="mono">0..4</td><td class="mono">7-bit unsigned</td><td>0:Panning L→R, 1:Panning R→L, 2:Panning Short, 3:Mono Short, 4:Mono Long</td></tr><tr><td class="mono">00 40H (64)</td><td class="mono">DT1 + CC 12</td><td>Delay Time</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 41H (65)</td><td class="mono">DT1 + CC 13</td><td>Delay Feedback</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr><td class="mono">00 42H (66)</td><td class="mono">DT1 + CC 94</td><td>Delay Level</td><td class="mono">0..127</td><td class="mono">7-bit unsigned</td><td></td></tr><tr class="group-row"><td colspan="6">Deep Dive — Velocity Assign Switch</td></tr><tr><td class="mono">01 1BH (155)</td><td class="mono">DT1 (12H)</td><td>Velocity Switch</td><td class="mono">0..1</td><td class="mono">7-bit unsigned</td><td>Enable Velocity Assign modulation matrix</td></tr><tr class="group-row"><td colspan="6">Deep Dive — Ribbon Bend Switch</td></tr><tr><td class="mono">01 18H (152)</td><td class="mono">DT1 (12H)</td><td>Ribbon Bend Switch</td><td class="mono">0..1</td><td class="mono">7-bit unsigned</td><td>Allow Ribbon Controller to also control Pitch Bend</td></tr><tr class="group-row"><td colspan="6">Deep Dive Modulation Matrices (80 × 2-Byte Targets)</td></tr><tr><td class="mono">00 4A..01 1A</td><td class="mono">14B DT1</td><td>Ribbon Assign (40 Targets)</td><td class="mono">-127..+127*</td><td class="mono">2B (00..01, 00..7F)</td><td>Centered at 00 7FH (127). Byte 01 18H = Bend Sw. See §6.</td></tr><tr><td class="mono">01 1C..01 6B</td><td class="mono">14B DT1</td><td>Velocity Assign (40 Targets)</td><td class="mono">-127..+127*</td><td class="mono">2B (00..01, 00..7F)</td><td>Centered at 00 7FH (127). Byte 01 1BH = Vel Sw. See §6.</td></tr><tr><td class="mono">01 6C..01 6E</td><td class="mono">DT1</td><td>Active Indicators (Bender, Velocity, Ribbon)</td><td class="mono">0..1</td><td class="mono">1B each</td><td>0=Not Active, 1=Active.</td></tr></tbody>
+</table></div>
+
+</section>
+<section class="spec-section" id="sec-6">
+  <h2><span class="sec-num">6.</span> Lookup Tables — OSC 1 Controls, Chorus/Delay &amp; 40 Assign Targets</h2>
+  
+<h3>OSC 1 Waveforms (00 1EH) &amp; Dynamic Control 1 / Control 2 Functions</h3>
+<div class="table-wrap"><table class="spec-table">
+  <thead><tr><th class="num">Val</th><th>Waveform</th><th>Control 1 (00 1FH / CC 4)</th><th>Control 2 (00 20H / CC 76)</th></tr></thead>
+  <tbody><tr><td class="num">0</td><td class="mono">Super Saw</td><td>Detune</td><td>Mix</td></tr><tr><td class="num">1</td><td class="mono">Tri Mod</td><td>Mod Depth</td><td>Control 2</td></tr><tr><td class="num">2</td><td class="mono">Noise</td><td>Cutoff</td><td>Resonance</td></tr><tr><td class="num">3</td><td class="mono">Feedback</td><td>Harmonics</td><td>Feedback</td></tr><tr><td class="num">4</td><td class="mono">Sqr (PWM)</td><td>Pulse Width</td><td>PWM Depth</td></tr><tr><td class="num">5</td><td class="mono">Saw</td><td>Control 1</td><td>Control 2</td></tr><tr><td class="num">6</td><td class="mono">Tri</td><td>Control 1</td><td>Control 2</td></tr></tbody>
+</table></div>
+<h3>Chorus Types (00 3DH, 0..11) &amp; Delay Types (00 3FH, 0..4)</h3>
+<div class="enum-grid"><div class="enum-item"><span class="enum-idx">0:</span><span>Super Chorus Slw</span></div><div class="enum-item"><span class="enum-idx">1:</span><span>Super Chorus Mid</span></div><div class="enum-item"><span class="enum-idx">2:</span><span>Super Chorus Fst</span></div><div class="enum-item"><span class="enum-idx">3:</span><span>Super Chorus Clr</span></div><div class="enum-item"><span class="enum-idx">4:</span><span>Flanger Slow</span></div><div class="enum-item"><span class="enum-idx">5:</span><span>Flanger Deep</span></div><div class="enum-item"><span class="enum-idx">6:</span><span>Flanger Fast</span></div><div class="enum-item"><span class="enum-idx">7:</span><span>Deep Phasing Slw</span></div><div class="enum-item"><span class="enum-idx">8:</span><span>Jet Phasing</span></div><div class="enum-item"><span class="enum-idx">9:</span><span>Twisting</span></div><div class="enum-item"><span class="enum-idx">10:</span><span>Freeze Phase 1</span></div><div class="enum-item"><span class="enum-idx">11:</span><span>Freeze Phase 2</span></div></div>
+<div class="enum-grid"><div class="enum-item"><span class="enum-idx">0:</span><span>Panning L→R</span></div><div class="enum-item"><span class="enum-idx">1:</span><span>Panning R→L</span></div><div class="enum-item"><span class="enum-idx">2:</span><span>Panning Short</span></div><div class="enum-item"><span class="enum-idx">3:</span><span>Mono Short</span></div><div class="enum-item"><span class="enum-idx">4:</span><span>Mono Long</span></div></div>
+<h3>40 Ribbon &amp; Velocity Assign Targets (2-Byte Signed Pairs, Center = 00 7FH)</h3>
+<div class="table-wrap"><table class="spec-table">
+  <thead><tr><th class="num">#</th><th>Target Parameter</th><th>Ribbon Addr</th><th>Velocity Addr</th><th>Range</th></tr></thead>
+  <tbody><tr><td class="num"> 1</td><td>LFO 1 Rate</td><td class="mono">00 4AH (74)</td><td class="mono">01 1CH (156)</td><td class="mono">±127</td></tr><tr><td class="num"> 2</td><td>LFO 1 Fade</td><td class="mono">00 4CH (76)</td><td class="mono">01 1EH (158)</td><td class="mono">±127</td></tr><tr><td class="num"> 3</td><td>LFO 2 Rate</td><td class="mono">00 4EH (78)</td><td class="mono">01 20H (160)</td><td class="mono">±127</td></tr><tr><td class="num"> 4</td><td>Cross Mod Depth</td><td class="mono">00 50H (80)</td><td class="mono">01 22H (162)</td><td class="mono">±127</td></tr><tr><td class="num"> 5</td><td>Osc Balance</td><td class="mono">00 52H (82)</td><td class="mono">01 24H (164)</td><td class="mono">±127</td></tr><tr><td class="num"> 6</td><td>Pitch LFO 1 Depth</td><td class="mono">00 54H (84)</td><td class="mono">01 26H (166)</td><td class="mono">±127</td></tr><tr><td class="num"> 7</td><td>Pitch LFO 2 Depth</td><td class="mono">00 56H (86)</td><td class="mono">01 28H (168)</td><td class="mono">±127</td></tr><tr><td class="num"> 8</td><td>OSC Env Depth</td><td class="mono">00 58H (88)</td><td class="mono">01 2AH (170)</td><td class="mono">±127</td></tr><tr><td class="num"> 9</td><td>OSC Env Attack</td><td class="mono">00 5AH (90)</td><td class="mono">01 2CH (172)</td><td class="mono">±127</td></tr><tr><td class="num">10</td><td>OSC Env Decay</td><td class="mono">00 5CH (92)</td><td class="mono">01 2EH (174)</td><td class="mono">±127</td></tr><tr><td class="num">11</td><td>OSC 1 Control 1</td><td class="mono">00 5EH (94)</td><td class="mono">01 30H (176)</td><td class="mono">±127</td></tr><tr><td class="num">12</td><td>OSC 1 Control 2</td><td class="mono">00 60H (96)</td><td class="mono">01 32H (178)</td><td class="mono">±127</td></tr><tr><td class="num">13</td><td>OSC 2 Range</td><td class="mono">00 62H (98)</td><td class="mono">01 34H (180)</td><td class="mono">±50</td></tr><tr><td class="num">14</td><td>OSC 2 Fine/Wide</td><td class="mono">00 64H (100)</td><td class="mono">01 36H (182)</td><td class="mono">±100</td></tr><tr><td class="num">15</td><td>OSC 2 Pulse Width</td><td class="mono">00 66H (102)</td><td class="mono">01 38H (184)</td><td class="mono">±127</td></tr><tr><td class="num">16</td><td>OSC 2 PWM Depth</td><td class="mono">00 68H (104)</td><td class="mono">01 3AH (186)</td><td class="mono">±127</td></tr><tr><td class="num">17</td><td>Filter Cutoff</td><td class="mono">00 6AH (106)</td><td class="mono">01 3CH (188)</td><td class="mono">±127</td></tr><tr><td class="num">18</td><td>Filter Resonance</td><td class="mono">00 6CH (108)</td><td class="mono">01 3EH (190)</td><td class="mono">±127</td></tr><tr><td class="num">19</td><td>Filter Key Follow</td><td class="mono">00 6EH (110)</td><td class="mono">01 40H (192)</td><td class="mono">±127</td></tr><tr><td class="num">20</td><td>Filter LFO 1 Depth</td><td class="mono">00 70H (112)</td><td class="mono">01 42H (194)</td><td class="mono">±127</td></tr><tr><td class="num">21</td><td>Filter LFO 2 Depth</td><td class="mono">00 72H (114)</td><td class="mono">01 44H (196)</td><td class="mono">±127</td></tr><tr><td class="num">22</td><td>Filter Env Depth</td><td class="mono">00 74H (116)</td><td class="mono">01 46H (198)</td><td class="mono">±127</td></tr><tr><td class="num">23</td><td>Filter Env Attack</td><td class="mono">00 76H (118)</td><td class="mono">01 48H (200)</td><td class="mono">±127</td></tr><tr><td class="num">24</td><td>Filter Env Decay</td><td class="mono">00 78H (120)</td><td class="mono">01 4AH (202)</td><td class="mono">±127</td></tr><tr><td class="num">25</td><td>Filter Env Sustain</td><td class="mono">00 7AH (122)</td><td class="mono">01 4CH (204)</td><td class="mono">±127</td></tr><tr><td class="num">26</td><td>Filter Env Release</td><td class="mono">00 7CH (124)</td><td class="mono">01 4EH (206)</td><td class="mono">±127</td></tr><tr><td class="num">27</td><td>Amp Level</td><td class="mono">00 7EH (126)</td><td class="mono">01 50H (208)</td><td class="mono">±127</td></tr><tr><td class="num">28</td><td>Amp LFO 1 / Pan</td><td class="mono">01 00H (128)</td><td class="mono">01 52H (210)</td><td class="mono">±127</td></tr><tr><td class="num">29</td><td>Amp LFO 2 Depth</td><td class="mono">01 02H (130)</td><td class="mono">01 54H (212)</td><td class="mono">±127</td></tr><tr><td class="num">30</td><td>Amp Env Attack</td><td class="mono">01 04H (132)</td><td class="mono">01 56H (214)</td><td class="mono">±127</td></tr><tr><td class="num">31</td><td>Amp Env Decay</td><td class="mono">01 06H (134)</td><td class="mono">01 58H (216)</td><td class="mono">±127</td></tr><tr><td class="num">32</td><td>Amp Env Sustain</td><td class="mono">01 08H (136)</td><td class="mono">01 5AH (218)</td><td class="mono">±127</td></tr><tr><td class="num">33</td><td>Amp Env Release</td><td class="mono">01 0AH (138)</td><td class="mono">01 5CH (220)</td><td class="mono">±127</td></tr><tr><td class="num">34</td><td>Tone Bass</td><td class="mono">01 0CH (140)</td><td class="mono">01 5EH (222)</td><td class="mono">±127</td></tr><tr><td class="num">35</td><td>Tone Treble</td><td class="mono">01 0EH (142)</td><td class="mono">01 60H (224)</td><td class="mono">±127</td></tr><tr><td class="num">36</td><td>Chorus Level</td><td class="mono">01 10H (144)</td><td class="mono">01 62H (226)</td><td class="mono">±127</td></tr><tr><td class="num">37</td><td>Delay Time</td><td class="mono">01 12H (146)</td><td class="mono">01 64H (228)</td><td class="mono">±127</td></tr><tr><td class="num">38</td><td>Delay Feedback</td><td class="mono">01 14H (148)</td><td class="mono">01 66H (230)</td><td class="mono">±127</td></tr><tr><td class="num">39</td><td>Delay Level</td><td class="mono">01 16H (150)</td><td class="mono">01 68H (232)</td><td class="mono">±127</td></tr><tr><td class="num">40</td><td>Portamento Time</td><td class="mono">01 19H (153)</td><td class="mono">01 6AH (234)</td><td class="mono">±127</td></tr></tbody>
+</table></div>
+
+</section>
+<section class="spec-section" id="sec-7">
+  <h2><span class="sec-num">7.</span> Hardware Quirks, Manual Errata &amp; Pitfalls</h2>
+  
+<div class="callout quirk">
+  <div class="callout-title"><span class="callout-tag">Mandatory Spec Rule</span> Split 239-Byte Patch DT1 Dumps Into Two Packets (&le; 128B, &ge; 20 ms Apart)</div>
+  <p>Manual p. 120 explicitly mandates splitting any <code>DT1</code> over 128 bytes into packets &le; 128 bytes with &ge; 20 ms spacing. Sending all 239 bytes in a single DT1 frame can trigger <em>MIDI Buff. Full!</em> or <em>Rx Data Error!</em> on real hardware.</p>
+</div>
+<div class="callout errata">
+  <div class="callout-title"><span class="callout-tag">Manual Detail</span> OSC 2 Waveform Order (p. 112 vs. p. 123)</div>
+  <p>The Parameter List prose on p. 112 writes <code>SQR(PWM), SAW, TRI</code>, whereas the authoritative SysEx table on p. 123 (offset <code>00 21H</code>) defines <strong><code>0 = SQR, 1 = TRI, 2 = SAW</code></strong>.</p>
+</div>
+<div class="callout errata">
+  <div class="callout-title"><span class="callout-tag">Manual Detail</span> 2-Byte <code>#</code> Ribbon/Velocity Encoding (7-Bit MSB+LSB, Not 4-Bit Nibbles)</div>
+  <p>Although the generic note on p. 121 mentions 4-bit nibbles for <code>#</code> addresses, the actual JP-8000 Patch tables on pp. 123–124 specify <code>MSB = 00H..01H, LSB = 00H..7FH</code> with <code>00H–7FH–FEH = -127..0..+127</code>, <code>4DH–7FH–B1H = -50..0..+50</code>, and <code>1BH–7FH–E3H = -100..0..+100</code> — i.e., standard 7-bit pairs <code>raw = (msb &lt;&lt; 7) | lsb</code> centered at <code>0x7F = 127</code> (<code>[00H, 7FH]</code>).</p>
+</div>
+<div class="callout tip">
+  <div class="callout-title"><span class="callout-tag">Implementation Note</span> Default Device ID Is 17 (<code>10H</code>) &amp; JP-8080 Compatibility</div>
+  <p>Roland's default Device ID is <code>17</code> (wire byte <code>10H</code>, range <code>10H..1FH</code>), not <code>00H</code>. Also, the rackmount <strong>JP-8080</strong> shares the same Model ID (<code>00 06</code>) and core 239-byte Patch map, making this editor largely compatible with JP-8080 patches too.</p>
+</div>
+
+</section>
+<section class="spec-section" id="sec-8">
+  <h2><span class="sec-num">8.</span> Known-Good Test Vectors &amp; Neutral Init Defaults</h2>
+  
+<h3>Example Wire Frames (Device ID 17 = <code>10H</code>)</h3>
+<pre class="wire"><span class="cm">Request User Patch U:A11 (02 00 00 00, size 00 00 01 6F = 239B):</span>
+F0 41 10 00 06 11 02 00 00 00 00 00 01 6F 0E F7
+
+<span class="cm">Request Performance Temporary Upper Patch (01 00 40 00, size 00 00 01 6F):</span>
+F0 41 10 00 06 11 01 00 40 00 00 00 01 6F 4F F7
+
+<span class="cm">Live-edit Upper Temp Filter Cutoff (00 29H) to 96 (60H):</span>
+F0 41 10 00 06 12 01 00 40 29 60 36 F7
+
+<span class="cm">Init SuperSaw Temp Upper Patch — Packet 1 (140B, first 32 &amp; last 16 bytes):</span>
+F0 41 10 00 06 12 01 00 40 00 49 6E 69 74 20 53
+75 70 65 72 53 61 77 20 20 20 00 3C 00 40 00 00
+...
+00 7F 00 7F 00 7F 00 7F 00 7F 00 7F 00 7F 18 F7
+
+<span class="cm">Init SuperSaw Temp Upper Patch — Packet 2 (123B, first 16 &amp; last 16 bytes, send &gt;=30 ms later):</span>
+F0 41 10 00 06 12 01 00 41 00 00 7F 00 7F 00 7F
+...
+7F 00 7F 00 7F 00 7F 00 7F 00 7F 01 00 00 72 F7</pre>
+<h3>Key Neutral Init Defaults</h3>
+<p><code>osc1wave = 5</code> (Saw; or <code>0</code> Super Saw), <code>oscbalance = 0</code> (OSC 1 only), <code>osc2range = 25</code> (0 st), <code>osc2fine = 50</code> (0¢), <code>filttype = 2</code> (LPF), <code>filtslope = 1</code> (-24 dB), <code>cutoff = 127</code>, <code>ampsus = 127</code>, all bipolar depths/EQ = <code>64</code>, Chorus/Delay levels = <code>0</code>, all 80 Velocity/Ribbon 2-byte targets = <code>[00H, 7FH]</code> (0).</p>
+
+</section>
+      <footer class="spec-footer">
+        <span>WebMidiEditors &mdash; Standardized MIDI Implementation &amp; Field Guide</span>
+        <span>Print-friendly (Cmd/Ctrl+P) &middot; Zero JS &middot; Static HTML</span>
+      </footer>
+    </div>
+  </article>
+</body>
+</html>
