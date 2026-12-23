@@ -1,7 +1,7 @@
 /**
  * Oberheim Matrix-1000 — 20-Slot Working Bank Store, Archive & File I/O
  *
- * Manages groups of 20 patches mapped to any of the 10 writable RAM ranges
+ * Manages groups of 20 patches mapped to any of the 10 user-writable ranges
  * in Matrix-1000 Banks 0–1 (000–019 through 180–199).
  */
 

@@ -706,6 +706,16 @@ const engine = createEditorEngine({
       editBufTitle: 'Request current Sound Mode Edit Buffer (7Fh 00h)',
     },
     archiveBrowserSubtitle: 'Audition old patches straight into the Blofeld Edit Buffer (7Fh 00h) or pull favorites into your active 16-slot patch group.',
+    setupGuide: {
+      title: 'Waldorf Blofeld — Global MIDI Setup',
+      intro: 'Check these settings in the Blofeld Global menu (press Shift + Global):',
+      actions: [
+        '<strong>Global → MIDI Channel</strong> — match <strong>Channel</strong> in the top bar (or set to <code>Omni</code>).',
+        '<strong>Global → Device ID</strong> — leave at <code>0</code> (or broadcast <code>7Fh</code>) so SysEx dumps and edits are accepted.',
+        '<strong>Global → Ctrl Receive = On</strong> — enables live parameter edits; set <strong>Ctrl Send = SysEx</strong> (or <code>Ctl+SysEx</code>) for <strong>Follow Knobs</strong>.',
+      ],
+      logHint: 'Blofeld setup: Global Ctrl Receive=On · Device ID=0 · match MIDI Channel · Ctrl Send=SysEx for Follow Knobs',
+    },
     stashTitle: 'Archive Group & Start Fresh 16',
     stashSubtitle: 'Saves a dated snapshot to your local Group Archive, optionally saves a backup copy to disk, and starts a fresh 16-slot patch group.',
     layout: {

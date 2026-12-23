@@ -127,6 +127,36 @@ function renderDeepBlock(block, idx = 0) {
   return '';
 }
 
+const PANE_SCOPED_IDS = new Set([
+  'btn-toggle-sidebar', 'led-preset-num', 'led-preset-type', 'origin-label', 'origin-dirty',
+  'patch-name-input', 'btn-fetch-from', 'btn-resend', 'btn-store-origin', 'store-origin-label',
+  'btn-store-to', 'btn-compare-scratch', 'btn-revert-scratch', 'btn-test-note', 'chk-kbd-play',
+  'kbd-led', 'kbd-oct-label', 'btn-oct-down', 'btn-oct-up', 'follow-knobs-label',
+  'chk-follow-knobs', 'follow-knobs-led', 'btn-randomize', 'btn-import-syx', 'btn-export-syx',
+  'file-import-syx', 'action-status', 'workspace-layout', 'bank-sidebar', 'bank-eyebrow',
+  'bank-slot-count', 'bank-doc-dot', 'bank-name-input', 'ram-group-select', 'btn-send-bank',
+  'btn-fetch-bank', 'bank-synth-strip', 'bank-progress-bar', 'bank-synth-strip-text',
+  'bank-progress-text', 'bank-slot-list', 'btn-clear-slot', 'btn-bank-new', 'btn-bank-open',
+  'btn-bank-save', 'btn-bank-save-as', 'btn-open-browser', 'btn-bank-export-syx', 'file-open-bank',
+  'synth-grid', 'deep-drawer', 'monitor-drawer', 'sysex-byte-count', 'sysex-checksum',
+  'sysex-slot-label', 'btn-copy-sysex', 'sysex-hex-preview', 'btn-clear-log', 'midi-log',
+  'store-dialog', 'store-form', 'store-slot-select', 'store-bank-select', 'store-patch-select',
+  'store-name-input', 'store-also-synth', 'btn-store-cancel', 'btn-store-submit',
+  'store-group-dialog', 'store-group-form', 'store-group-range-select', 'btn-store-group-cancel',
+  'fetch-dialog', 'btn-fetch-close', 'fetch-preset-select', 'fetch-bank-select',
+  'fetch-patch-select', 'btn-fetch-select-only', 'btn-fetch-editbuf', 'btn-fetch-confirm',
+  'unsaved-dialog', 'bank-browser-dialog', 'btn-close-browser', 'browser-dest-slot',
+  'btn-browser-open-file', 'file-browser-ref', 'browser-bank-list', 'browser-selected-title',
+  'browser-selected-meta', 'btn-browser-load-whole', 'browser-patch-list',
+]);
+
+function applyPaneIdPrefix(html, idPrefix) {
+  if (!idPrefix) return html;
+  return html.replace(/\b(id|for)="([^"]+)"/g, (m, attr, val) =>
+    PANE_SCOPED_IDS.has(val) ? `${attr}="${idPrefix}-${val}"` : m
+  );
+}
+
 function renderDeepDive(deepDive) {
   if (!deepDive) return '';
   const tabs = deepDive.tabs || [];
@@ -182,19 +212,155 @@ function renderSelectOptions(options) {
     .join('\n');
 }
 
-export function renderEditorChromeHtml(driver) {
-  const { meta, chrome, initTemplates = [], midi: midiApi = {} } = driver;
+function renderSetupGuideDialogHtml(meta, chrome) {
   const synthName = meta.synthName;
-  const supportsRanges = meta.supportsRanges !== false;
-  const supportsStoreToRange =
-    meta.supportsStoreToRange !== undefined ? Boolean(meta.supportsStoreToRange) : supportsRanges;
-  const supportsFollowKnobs = Boolean(meta.supportsFollowKnobs);
-  const hasEditBufFetch = Boolean(midiApi.requestEditBufferFetch);
-  const nameInputId = meta.nameInputId || 'patch-name-input';
+  const filePrefix = meta.filePrefix || 'synth';
+  const specFile = chrome.midiSpecFile || `${filePrefix}MidiImplementation.html`;
+  const setupGuide = chrome.setupGuide || null;
+  if (!setupGuide) return '';
 
+  const setupActions = setupGuide.actions || setupGuide.steps || [];
+  const setupNotes = setupGuide.notes || [];
+  const setupActionsHtml = setupActions.length
+    ? `<div class="setup-guide-section">
+        <div class="setup-guide-heading">Check on Synth</div>
+        <ul class="setup-guide-list setup-guide-actions">
+          ${setupActions.map((s) => `<li>${s}</li>`).join('\n          ')}
+        </ul>
+      </div>`
+    : '';
+  const setupNotesHtml = setupNotes.length
+    ? `<div class="setup-guide-section setup-guide-section-notes">
+        <div class="setup-guide-heading muted">Good to Know</div>
+        <ul class="setup-guide-list setup-guide-notes">
+          ${setupNotes.map((s) => `<li>${s}</li>`).join('\n          ')}
+        </ul>
+      </div>`
+    : '';
+
+  return `<!-- SYNTH SETUP CHECKLIST DIALOG -->
+  <dialog id="setup-guide-dialog" class="modal-dialog modal-compact">
+    <div class="modal-shell">
+      <div class="modal-header">
+        <div>
+          <h2>${esc(setupGuide.title || `${synthName} — Front-Panel Setup`)}</h2>
+          <p class="modal-subtitle">${esc(setupGuide.intro || `Check these settings on your ${synthName} before editing or storing patches.`)}</p>
+        </div>
+      </div>
+      <div class="stash-body">
+        ${setupActionsHtml}
+        ${setupNotesHtml}
+        <p class="dialog-hint setup-guide-reopen">You can read this again anytime from the <strong>${esc(chrome.brandBadge)} &#9662;</strong> badge at the top left.</p>
+      </div>
+      <div class="modal-footer-stack">
+        <div class="modal-footer-check">
+          <label class="dialog-check-row">
+            <input type="checkbox" id="chk-setup-dont-show" />
+            <span>Don't show automatically next time</span>
+          </label>
+        </div>
+        <div class="modal-footer-split">
+          <a class="btn btn-subtle" href="./${esc(specFile)}#sec-2" target="webmidi-spec-${esc(filePrefix)}">Open MIDI Spec</a>
+          <button type="button" id="btn-setup-close" class="btn btn-primary">Got It</button>
+        </div>
+      </div>
+    </div>
+  </dialog>`;
+}
+
+function renderTopbarHtml({ meta, chrome, modes = null, activeModeIndex = 0 }) {
+  const synthName = meta.synthName;
+  const filePrefix = meta.filePrefix || 'synth';
+  const specFile = chrome.midiSpecFile || `${filePrefix}MidiImplementation.html`;
   const fwHtml = chrome.fwBadgeText
     ? ` &middot; <span id="fw-label">${esc(chrome.fwBadgeText)}</span>`
     : '';
+  const setupMenuItemHtml = chrome.setupGuide
+    ? `<button type="button" id="btn-open-setup-guide" class="badge-menu-item" role="menuitem">Synth Setup…</button>`
+    : '';
+
+  const modeSwitchHtml =
+    modes && modes.length > 1
+      ? `<div class="mode-switch" id="mode-switch" role="group" aria-label="Editor Mode">
+          ${modes
+            .map(
+              (m, i) =>
+                `<button type="button" class="mode-switch-btn${i === activeModeIndex ? ' active' : ''}" data-mode-id="${esc(m.id)}" aria-pressed="${i === activeModeIndex ? 'true' : 'false'}" title="${esc(m.title || `Switch to ${m.label} mode`)}">${esc(m.label)}</button>`
+            )
+            .join('\n          ')}
+        </div>`
+      : '';
+
+  return `<!-- TOP BRAND & MIDI CONNECTION BAR -->
+    <header class="topbar">
+      <div class="brand">
+        <details class="badge-menu" id="brand-badge-menu">
+          <summary class="badge-menu-trigger" title="${esc(synthName)} links (All Editors, Synth Setup, MIDI Spec)">
+            <span class="brand-badge" aria-hidden="true">${esc(chrome.brandBadge)}</span>
+            <span class="badge-caret" aria-hidden="true">&#9662;</span>
+          </summary>
+          <div class="badge-menu-popover" role="menu">
+            <a class="badge-menu-item" role="menuitem" href="../index.html" target="webmidi-editors-index">All Editors</a>
+            ${setupMenuItemHtml}
+            <a class="badge-menu-item" role="menuitem" href="./${esc(specFile)}" target="webmidi-spec-${esc(filePrefix)}">Open MIDI Spec</a>
+          </div>
+        </details>
+        <div class="brand-text">
+          <h1>${esc(chrome.brandPrefix)} <span class="accent">${esc(chrome.brandAccent)}</span></h1>
+          <p class="subtitle">${esc(chrome.subtitle)}${fwHtml}</p>
+        </div>
+        ${modeSwitchHtml}
+      </div>
+
+      <div class="midi-bar">
+        <div class="control-group">
+          <label class="midi-port-label" for="midi-kbd-in"><span id="led-midi-kbd" class="midi-activity-led" aria-hidden="true"></span>Keyboard</label>
+          <select id="midi-kbd-in" title="${esc(chrome.midiKbdTitle || `External MIDI keyboard controller — forwards performance messages to ${synthName} on the selected channel`)}">
+            <option value="">— No Keyboard —</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <label class="midi-port-label" for="midi-in"><span id="led-midi-in" class="midi-activity-led" aria-hidden="true"></span>From Synth</label>
+          <select id="midi-in" title="${esc(chrome.midiInTitle || `Connect to ${synthName} MIDI OUT`)}">
+            <option value="">— No Synth Input —</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <label class="midi-port-label" for="midi-out"><span id="led-midi-out" class="midi-activity-led" aria-hidden="true"></span>To Synth</label>
+          <select id="midi-out" title="${esc(chrome.midiOutTitle || `Connect to ${synthName} MIDI IN`)}">
+            <option value="">— No Synth Output —</option>
+          </select>
+        </div>
+
+        <div class="control-group compact">
+          <label for="midi-channel">Channel</label>
+          <select id="midi-channel" title="${esc(chrome.midiChannelTitle || `MIDI Channel for ${synthName}`)}"></select>
+        </div>
+
+        <button id="btn-refresh-midi" class="btn btn-subtle btn-icon" title="Re-scan MIDI ports" aria-label="Re-scan MIDI ports">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M13.5 8a5.5 5.5 0 1 1-1.5-3.77M12.1 1.7v2.6H9.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+
+        <div id="midi-status" class="status-pill status-warn" title="Web MIDI status">
+          <span class="led"></span>
+          <span class="status-text">Initializing MIDI…</span>
+        </div>
+      </div>
+    </header>
+
+    <div id="midi-banner" class="banner hidden" role="alert"></div>`;
+}
+
+function renderWorkspacePaneHtml(driver, idPrefix = '') {
+  const { meta, chrome, initTemplates = [] } = driver;
+  const synthName = meta.synthName;
+  const supportsRanges = meta.supportsRanges !== false;
+  const supportsFollowKnobs = Boolean(meta.supportsFollowKnobs);
+  const nameInputId = meta.nameInputId || 'patch-name-input';
 
   const extraUtilityHtml = (chrome.extraUtilityButtons || [])
     .map(
@@ -241,146 +407,12 @@ export function renderEditorChromeHtml(driver) {
     ${extraVoiceHtml}
   </div>`;
 
-  // Store dialog picker (1D flat slot select vs 2D bank + patch select)
-  const storeCfg = chrome.storeDialog || {};
-  const storePickerHtml =
-    storeCfg.picker === '1d'
-      ? `<div class="control-group">
-          <label for="store-slot-select">${esc(storeCfg.slotLabel || 'Destination Slot')}</label>
-          <select id="store-slot-select"></select>
-        </div>`
-      : `<div class="dialog-row-2">
-          <div class="control-group">
-            <label for="store-bank-select">${esc(storeCfg.bankLabel || 'Bank')}</label>
-            <select id="store-bank-select">${renderSelectOptions(storeCfg.bankOptions)}</select>
-          </div>
-          <div class="control-group">
-            <label for="store-patch-select">${esc(storeCfg.patchLabel || 'Patch')}</label>
-            <select id="store-patch-select"></select>
-          </div>
-        </div>`;
-
-  // Fetch dialog picker (1D preset select vs 2D bank + patch select)
-  const fetchCfg = chrome.fetchDialog || {};
-  const fetchPickerHtml =
-    fetchCfg.picker === '1d'
-      ? `<div class="control-group">
-          <label for="fetch-preset-select">${esc(fetchCfg.slotLabel || `Preset on ${synthName}`)}</label>
-          <select id="fetch-preset-select"></select>
-        </div>`
-      : `<div class="dialog-row-2">
-          <div class="control-group">
-            <label for="fetch-bank-select">${esc(fetchCfg.bankLabel || 'Bank')}</label>
-            <select id="fetch-bank-select">${renderSelectOptions(fetchCfg.bankOptions)}</select>
-          </div>
-          <div class="control-group">
-            <label for="fetch-patch-select">${esc(fetchCfg.patchLabel || 'Patch')}</label>
-            <select id="fetch-patch-select"></select>
-          </div>
-        </div>`;
-
-  const fetchFooterLeftHtml = hasEditBufFetch
-    ? `<div class="modal-footer-group">
-        <button type="button" id="btn-fetch-select-only" class="btn btn-subtle" title="${esc(fetchCfg.selectOnlyTitle || `Select on ${synthName} without changing Scratch`)}">${esc(fetchCfg.selectOnlyLabel || `Select on ${synthName}`)}</button>
-        <button type="button" id="btn-fetch-editbuf" class="btn btn-secondary" title="${esc(fetchCfg.editBufTitle || 'Request current live Edit Buffer')}">Fetch Edit Buf</button>
-      </div>`
-    : `<button type="button" id="btn-fetch-select-only" class="btn btn-subtle" title="${esc(fetchCfg.selectOnlyTitle || `Select on ${synthName} without changing Scratch`)}">${esc(fetchCfg.selectOnlyLabel || `Select on ${synthName}`)}</button>`;
-
-  const storeGroupDialogHtml = supportsStoreToRange
-    ? `<dialog id="store-group-dialog" class="modal-dialog modal-compact">
-        <form method="dialog" class="modal-shell" id="store-group-form">
-          <div class="modal-header">
-            <div>
-              <h2>Store Patch Group To…</h2>
-              <p class="modal-subtitle">${esc(chrome.storeGroupDialog?.subtitle || `Write all slots in this patch group to any ${synthName} user range.`)}</p>
-            </div>
-          </div>
-          <div class="stash-body">
-            <div class="control-group">
-              <label for="store-group-range-select">Destination Range</label>
-              <select id="store-group-range-select"></select>
-            </div>
-            ${chrome.storeGroupDialog?.hintHtml ? `<p class="dialog-hint">${chrome.storeGroupDialog.hintHtml}</p>` : ''}
-          </div>
-          <div class="modal-footer">
-            <button type="button" id="btn-store-group-cancel" class="btn btn-subtle">Cancel</button>
-            <button type="submit" class="btn btn-primary">Store Group</button>
-          </div>
-        </form>
-      </dialog>`
-    : '';
-
   const monitorCfg = chrome.monitor || {};
   const monitorHeaderHtml =
     monitorCfg.headerHtml ||
     `Scratch Patch SysEx Dump${monitorCfg.hasChecksum ? ' &middot; Checksum <code id="sysex-checksum">--</code>' : ''}`;
 
-  const filePrefix = meta.filePrefix || 'synth';
-  const specFile = chrome.midiSpecFile || `${filePrefix}MidiImplementation.html`;
-
-  return `<div class="chassis">
-    <!-- TOP BRAND & MIDI CONNECTION BAR -->
-    <header class="topbar">
-      <div class="brand">
-        <details class="badge-menu" id="brand-badge-menu">
-          <summary class="badge-menu-trigger" title="${esc(synthName)} links (All Editors, MIDI Spec)">
-            <span class="brand-badge" aria-hidden="true">${esc(chrome.brandBadge)}</span>
-            <span class="badge-caret" aria-hidden="true">&#9662;</span>
-          </summary>
-          <div class="badge-menu-popover" role="menu">
-            <a class="badge-menu-item" role="menuitem" href="../index.html" target="webmidi-editors-index">All Editors</a>
-            <a class="badge-menu-item" role="menuitem" href="./${esc(specFile)}" target="webmidi-spec-${esc(filePrefix)}">Open MIDI Spec</a>
-          </div>
-        </details>
-        <div class="brand-text">
-          <h1>${esc(chrome.brandPrefix)} <span class="accent">${esc(chrome.brandAccent)}</span></h1>
-          <p class="subtitle">${esc(chrome.subtitle)}${fwHtml}</p>
-        </div>
-      </div>
-
-      <div class="midi-bar">
-        <div class="control-group">
-          <label class="midi-port-label" for="midi-kbd-in"><span id="led-midi-kbd" class="midi-activity-led" aria-hidden="true"></span>Keyboard</label>
-          <select id="midi-kbd-in" title="${esc(chrome.midiKbdTitle || `External MIDI keyboard controller — forwards performance messages to ${synthName} on the selected channel`)}">
-            <option value="">— No Keyboard —</option>
-          </select>
-        </div>
-
-        <div class="control-group">
-          <label class="midi-port-label" for="midi-in"><span id="led-midi-in" class="midi-activity-led" aria-hidden="true"></span>From Synth</label>
-          <select id="midi-in" title="${esc(chrome.midiInTitle || `Connect to ${synthName} MIDI OUT`)}">
-            <option value="">— No Synth Input —</option>
-          </select>
-        </div>
-
-        <div class="control-group">
-          <label class="midi-port-label" for="midi-out"><span id="led-midi-out" class="midi-activity-led" aria-hidden="true"></span>To Synth</label>
-          <select id="midi-out" title="${esc(chrome.midiOutTitle || `Connect to ${synthName} MIDI IN`)}">
-            <option value="">— No Synth Output —</option>
-          </select>
-        </div>
-
-        <div class="control-group compact">
-          <label for="midi-channel">Ch</label>
-          <select id="midi-channel" title="${esc(chrome.midiChannelTitle || `MIDI Channel for ${synthName}`)}"></select>
-        </div>
-
-        <button id="btn-refresh-midi" class="btn btn-subtle btn-icon" title="Re-scan MIDI ports" aria-label="Re-scan MIDI ports">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M13.5 8a5.5 5.5 0 1 1-1.5-3.77M12.1 1.7v2.6H9.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </button>
-
-        <div id="midi-status" class="status-pill status-warn" title="Web MIDI status">
-          <span class="led"></span>
-          <span class="status-text">Initializing MIDI…</span>
-        </div>
-      </div>
-    </header>
-
-    <div id="midi-banner" class="banner hidden" role="alert"></div>
-
-    <!-- UNIFIED SCRATCH & STORE TOOLBAR -->
+  const html = `<!-- UNIFIED SCRATCH & STORE TOOLBAR -->
     <section class="toolbar" aria-label="Scratch Buffer and Store Controls">
       <div class="toolbar-left">
         <button id="btn-toggle-sidebar" class="btn btn-subtle" title="Show/hide Patch Group sidebar" aria-pressed="true">&#9776; Group</button>
@@ -397,7 +429,7 @@ export function renderEditorChromeHtml(driver) {
         </div>
 
         <div class="control-group">
-          <label for="${esc(nameInputId)}">Patch Name</label>
+          <label for="${esc(nameInputId)}">${esc(chrome.patchNameLabel || 'Patch Name')}</label>
           <input type="text" id="${esc(nameInputId)}" class="patch-name-input" maxlength="40" placeholder="Untitled" title="${esc(chrome.patchNameTitle || 'Patch name')}" />
         </div>
 
@@ -435,7 +467,7 @@ export function renderEditorChromeHtml(driver) {
 
       <div class="utility-group">
         ${initButtonsHtml}
-        <button id="btn-randomize" class="btn btn-mini" title="Generate a musical random patch into the scratch patch">Randomize</button>
+        <button id="btn-randomize" class="btn btn-mini" title="${esc(chrome.randomizeTitle || 'Generate a musical random patch into the scratch patch')}">Randomize</button>
         <button id="btn-import-syx" class="btn btn-mini" title="${esc(chrome.importSyxTitle || `Import a single or multi-patch ${synthName} .syx file`)}">Import .syx</button>
         <button id="btn-export-syx" class="btn btn-mini" title="Download the current scratch patch as a .syx file">Export .syx</button>
         <input type="file" id="file-import-syx" accept=".syx,.bin,application/octet-stream" class="hidden" />
@@ -540,10 +572,86 @@ export function renderEditorChromeHtml(driver) {
           <div id="midi-log" class="midi-log" role="log" aria-live="off"></div>
         </div>
       </div>
-    </details>
-  </div>
+    </details>`;
+  return applyPaneIdPrefix(html, idPrefix);
+}
 
-  <!-- STORE TO USER SLOT DIALOG -->
+function renderPaneDialogsHtml(driver, idPrefix = '') {
+  const { meta, chrome, midi: midiApi = {} } = driver;
+  const synthName = meta.synthName;
+  const supportsRanges = meta.supportsRanges !== false;
+  const supportsStoreToRange =
+    meta.supportsStoreToRange !== undefined ? Boolean(meta.supportsStoreToRange) : supportsRanges;
+  const hasEditBufFetch = Boolean(midiApi.requestEditBufferFetch);
+
+  const storeCfg = chrome.storeDialog || {};
+  const storePickerHtml =
+    storeCfg.picker === '1d'
+      ? `<div class="control-group">
+          <label for="store-slot-select">${esc(storeCfg.slotLabel || 'Destination Slot')}</label>
+          <select id="store-slot-select"></select>
+        </div>`
+      : `<div class="dialog-row-2">
+          <div class="control-group">
+            <label for="store-bank-select">${esc(storeCfg.bankLabel || 'Bank')}</label>
+            <select id="store-bank-select">${renderSelectOptions(storeCfg.bankOptions)}</select>
+          </div>
+          <div class="control-group">
+            <label for="store-patch-select">${esc(storeCfg.patchLabel || 'Patch')}</label>
+            <select id="store-patch-select"></select>
+          </div>
+        </div>`;
+
+  const fetchCfg = chrome.fetchDialog || {};
+  const fetchPickerHtml =
+    fetchCfg.picker === '1d'
+      ? `<div class="control-group">
+          <label for="fetch-preset-select">${esc(fetchCfg.slotLabel || `Preset on ${synthName}`)}</label>
+          <select id="fetch-preset-select"></select>
+        </div>`
+      : `<div class="dialog-row-2">
+          <div class="control-group">
+            <label for="fetch-bank-select">${esc(fetchCfg.bankLabel || 'Bank')}</label>
+            <select id="fetch-bank-select">${renderSelectOptions(fetchCfg.bankOptions)}</select>
+          </div>
+          <div class="control-group">
+            <label for="fetch-patch-select">${esc(fetchCfg.patchLabel || 'Patch')}</label>
+            <select id="fetch-patch-select"></select>
+          </div>
+        </div>`;
+
+  const fetchFooterLeftHtml = hasEditBufFetch
+    ? `<div class="modal-footer-group">
+        <button type="button" id="btn-fetch-select-only" class="btn btn-subtle" title="${esc(fetchCfg.selectOnlyTitle || `Select on ${synthName} without changing Scratch`)}">${esc(fetchCfg.selectOnlyLabel || `Select on ${synthName}`)}</button>
+        <button type="button" id="btn-fetch-editbuf" class="btn btn-secondary" title="${esc(fetchCfg.editBufTitle || 'Request current live Edit Buffer')}">Fetch Edit Buf</button>
+      </div>`
+    : `<button type="button" id="btn-fetch-select-only" class="btn btn-subtle" title="${esc(fetchCfg.selectOnlyTitle || `Select on ${synthName} without changing Scratch`)}">${esc(fetchCfg.selectOnlyLabel || `Select on ${synthName}`)}</button>`;
+
+  const storeGroupDialogHtml = supportsStoreToRange
+    ? `<dialog id="store-group-dialog" class="modal-dialog modal-compact">
+        <form method="dialog" class="modal-shell" id="store-group-form">
+          <div class="modal-header">
+            <div>
+              <h2>Store Patch Group To…</h2>
+              <p class="modal-subtitle">${esc(chrome.storeGroupDialog?.subtitle || `Write all slots in this patch group to any ${synthName} user range.`)}</p>
+            </div>
+          </div>
+          <div class="stash-body">
+            <div class="control-group">
+              <label for="store-group-range-select">Destination Range</label>
+              <select id="store-group-range-select"></select>
+            </div>
+            ${chrome.storeGroupDialog?.hintHtml ? `<p class="dialog-hint">${chrome.storeGroupDialog.hintHtml}</p>` : ''}
+          </div>
+          <div class="modal-footer">
+            <button type="button" id="btn-store-group-cancel" class="btn btn-subtle">Cancel</button>
+            <button type="submit" class="btn btn-primary">Store Group</button>
+          </div>
+        </form>
+      </dialog>`
+    : '';
+
+  const html = `<!-- STORE TO USER SLOT DIALOG -->
   <dialog id="store-dialog" class="modal-dialog modal-compact">
     <form method="dialog" class="modal-shell" id="store-form">
       <div class="modal-header">
@@ -555,7 +663,7 @@ export function renderEditorChromeHtml(driver) {
       <div class="stash-body">
         ${storePickerHtml}
         <div class="control-group">
-          <label for="store-name-input">Patch Name</label>
+          <label for="store-name-input">${esc(chrome.patchNameLabel || 'Patch Name')}</label>
           <input type="text" id="store-name-input" class="text-input" maxlength="40" placeholder="Untitled" />
         </div>
         ${storeCfg.hintHtml ? `<p class="dialog-hint">${storeCfg.hintHtml}</p>` : ''}
@@ -668,6 +776,59 @@ export function renderEditorChromeHtml(driver) {
       </div>
     </div>
   </dialog>`;
+  return applyPaneIdPrefix(html, idPrefix);
+}
+
+export function renderEditorChromeHtml(driver) {
+  return `<div class="chassis">
+    ${renderTopbarHtml({ meta: driver.meta, chrome: driver.chrome })}
+    ${renderWorkspacePaneHtml(driver, '')}
+  </div>
+  ${renderPaneDialogsHtml(driver, '')}
+  ${renderSetupGuideDialogHtml(driver.meta, driver.chrome)}`;
+}
+
+export function renderMultiModeChromeHtml({ shared, modes, activeModeIndex = 0 }) {
+  const facesHtml = modes
+    .map(
+      (m, i) => `<div class="mode-face${i === activeModeIndex ? ' active' : ' inactive'}" id="mode-face-${esc(m.id)}" data-mode-id="${esc(m.id)}">
+        ${renderWorkspacePaneHtml(m.driver, m.idPrefix || '')}
+      </div>`
+    )
+    .join('\n      ');
+  const dialogsHtml = modes.map((m) => renderPaneDialogsHtml(m.driver, m.idPrefix || '')).join('\n  ');
+  return `<div class="chassis">
+    ${renderTopbarHtml({ meta: shared.meta, chrome: shared.chrome, modes, activeModeIndex })}
+    <div class="mode-stage" id="mode-stage">
+      <div class="mode-flipper" id="mode-flipper">
+      ${facesHtml}
+      </div>
+    </div>
+  </div>
+  ${dialogsHtml}
+  ${renderSetupGuideDialogHtml(shared.meta, shared.chrome)}`;
+}
+
+function bindBadgeMenu() {
+  const badgeMenu = document.getElementById('brand-badge-menu');
+  if (!badgeMenu) return;
+  const summary = badgeMenu.querySelector?.('summary');
+  summary?.addEventListener('click', () => summary.blur?.());
+  badgeMenu.addEventListener('click', (e) => {
+    if (e.target?.closest?.('.badge-menu-item')) {
+      badgeMenu.open = false;
+    }
+  });
+  document.addEventListener('click', (e) => {
+    if (badgeMenu.open && !badgeMenu.contains?.(e.target)) {
+      badgeMenu.open = false;
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && badgeMenu.open) {
+      badgeMenu.open = false;
+    }
+  });
 }
 
 export function mountEditorChrome(driver, rootEl = document.getElementById('editor-root')) {
@@ -675,27 +836,15 @@ export function mountEditorChrome(driver, rootEl = document.getElementById('edit
     throw new Error('mountEditorChrome: missing #editor-root container');
   }
   rootEl.innerHTML = renderEditorChromeHtml(driver);
+  bindBadgeMenu();
+  return rootEl;
+}
 
-  const badgeMenu = document.getElementById('brand-badge-menu');
-  if (badgeMenu) {
-    const summary = badgeMenu.querySelector?.('summary');
-    summary?.addEventListener('click', () => summary.blur?.());
-    badgeMenu.addEventListener('click', (e) => {
-      if (e.target?.closest?.('.badge-menu-item')) {
-        badgeMenu.open = false;
-      }
-    });
-    document.addEventListener('click', (e) => {
-      if (badgeMenu.open && !badgeMenu.contains?.(e.target)) {
-        badgeMenu.open = false;
-      }
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && badgeMenu.open) {
-        badgeMenu.open = false;
-      }
-    });
+export function mountMultiModeChrome(config, rootEl = document.getElementById('editor-root')) {
+  if (!rootEl) {
+    throw new Error('mountMultiModeChrome: missing #editor-root container');
   }
-
+  rootEl.innerHTML = renderMultiModeChromeHtml(config);
+  bindBadgeMenu();
   return rootEl;
 }

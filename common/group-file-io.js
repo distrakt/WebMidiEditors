@@ -33,6 +33,7 @@ export function createGroupFileIO(config) {
     beforeSave = null,
     onAfterSave = null,
     onBankLoaded,
+    isActive = () => true,
     setActionStatus,
   } = config;
 
@@ -242,6 +243,7 @@ export function createGroupFileIO(config) {
     });
 
     window.addEventListener('keydown', (e) => {
+      if (!isActive()) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         save(false);

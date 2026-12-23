@@ -60,6 +60,8 @@ export function createKeyboardController({
   sendRawMidi,
   setStatus,
   onActiveChange = null,
+  onNotePlayed = null,
+  isActive = () => true,
   isBlockingModalOpen = () => false,
   isEscapeBlocked = () => false,
   elements: { chkKbdPlay, kbdToggleLabel, kbdOctLabel, btnOctDown, btnOctUp, btnTestNote },
@@ -87,12 +89,13 @@ export function createKeyboardController({
   }
 
   function releaseAll(sendPanicCC = false) {
-    for (const [, entry] of activeNotes) {
-      if (hasMidiOut()) {
+    if (hasMidiOut()) {
+      for (const [, entry] of activeNotes) {
         sendRawMidi(
           [0x90 | (entry.channel - 1), entry.note, 0x00],
           `Note Off ${midiNoteName(entry.note)} (${entry.note}) Ch ${entry.channel}`
         );
+        onNotePlayed?.(entry.note, 0);
       }
     }
     activeNotes.clear();
@@ -109,6 +112,7 @@ export function createKeyboardController({
     btnTestNote.classList.add('active');
     const ch = getChannel();
     sendRawMidi([0x90 | (ch - 1), 60, 0x64], `Note On C4 (60) Ch ${ch}`);
+    onNotePlayed?.(60, 0x64);
     onActiveChange?.(hasActiveNotes());
   }
 
@@ -116,6 +120,7 @@ export function createKeyboardController({
     if (!auditionActive) return;
     auditionActive = false;
     btnTestNote.classList.remove('active');
+    onNotePlayed?.(60, 0);
     onActiveChange?.(hasActiveNotes());
     if (!hasMidiOut()) return;
     const ch = getChannel();
@@ -123,6 +128,7 @@ export function createKeyboardController({
   }
 
   function onKeyDown(e) {
+    if (!isActive()) return;
     if (!getEnabled()) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.repeat) return;
@@ -158,6 +164,7 @@ export function createKeyboardController({
     const ch = getChannel();
     activeNotes.set(keyId, { note, channel: ch });
     sendRawMidi([0x90 | (ch - 1), note, 0x64], `Note On ${midiNoteName(note)} (${note}) Ch ${ch}`);
+    onNotePlayed?.(note, 0x64);
     updateDisplay();
     setStatus(`♪ ${Array.from(activeNotes.values(), (n) => midiNoteName(n.note)).join(' ')}`);
   }
@@ -167,6 +174,7 @@ export function createKeyboardController({
     const entry = activeNotes.get(keyId);
     if (!entry) return;
     activeNotes.delete(keyId);
+    onNotePlayed?.(entry.note, 0);
     if (hasMidiOut()) {
       sendRawMidi(
         [0x90 | (entry.channel - 1), entry.note, 0x00],

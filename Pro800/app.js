@@ -405,6 +405,19 @@ const engine = createEditorEngine({
       selectOnlyTitle: 'Send Bank Select + Program Change on Pro-800 without changing Scratch',
     },
     archiveBrowserSubtitle: 'Audition old patches straight into reserved live slot D99 or pull favorites into your active patch group.',
+    setupGuide: {
+      title: 'Behringer PRO-800 — Front-Panel Setup',
+      intro: 'Check these settings on your PRO-800 for smooth SysEx and live CC editing:',
+      actions: [
+        '<strong>Firmware 1.4.4+</strong> — required for reliable SysEx patch fetch and store (update via SynthTribe if needed).',
+        '<strong>MIDI Channel</strong> — set <strong>Channel</strong> in the top bar to match your PRO-800 MIDI Receive Channel.',
+      ],
+      notes: [
+        '<strong>Borrowed Scratch Slot (D99)</strong> — Resend, Compare, Init, and Audition temporarily write to slot <code>D99</code> (leaving <code>A00–D98</code> untouched).',
+        '<strong>Stray Knob Chatter</strong> — if panel pots occasionally transmit phantom CC updates, uncheck <strong>Follow Knobs</strong> in the utility strip.',
+      ],
+      logHint: 'PRO-800 setup: FW 1.4.4+ · match MIDI Channel · D99 Scratch · toggle Follow Knobs if pots chatter',
+    },
     layout: {
       modules: [
         {

@@ -13,9 +13,9 @@ if grep -rn "confirm(" "$ROOT_DIR" --include="*.js" --exclude-dir="tests" >/dev/
   exit 1
 fi
 
-if grep -rniE "blofeld|matrix-?1000|pro-?800|oberheim|behringer|waldorf|sequential|sci-max|kawai|k4r|deepmind|jp-?8000|roland" "$ROOT_DIR/common/" --include="*.js" >/dev/null; then
+if grep -rniE "blofeld|matrix-?1000|pro-?800|oberheim|behringer|waldorf|sequential|sci-max|kawai|k4r|xd-?5|deepmind|jp-?8000|roland" "$ROOT_DIR/common/" --include="*.js" >/dev/null; then
   echo "FAIL: Found synth-specific reference inside common/*.js:" >&2
-  grep -rniE "blofeld|matrix-?1000|pro-?800|oberheim|behringer|waldorf|sequential|sci-max|kawai|k4r|deepmind|jp-?8000|roland" "$ROOT_DIR/common/" --include="*.js" >&2
+  grep -rniE "blofeld|matrix-?1000|pro-?800|oberheim|behringer|waldorf|sequential|sci-max|kawai|k4r|xd-?5|deepmind|jp-?8000|roland" "$ROOT_DIR/common/" --include="*.js" >&2
   exit 1
 fi
 echo "OK: Hygiene checks passed (no native confirm(), common/*.js synth-agnostic)."
@@ -25,6 +25,7 @@ echo "OK: Hygiene checks passed (no native confirm(), common/*.js synth-agnostic
 "$JSC" -m "$TESTS_DIR/verify_pro800.mjs"
 "$JSC" -m "$TESTS_DIR/verify_blofeld.mjs"
 "$JSC" -m "$TESTS_DIR/verify_k4r.mjs"
+"$JSC" -m "$TESTS_DIR/verify_xd5.mjs"
 "$JSC" -m "$TESTS_DIR/verify_deepmind12.mjs"
 "$JSC" -m "$TESTS_DIR/verify_jp8000.mjs"
 
@@ -33,6 +34,7 @@ python3 "$TESTS_DIR/verify_dom.py"
 python3 "$TESTS_DIR/verify_pro800_dom.py"
 python3 "$TESTS_DIR/verify_blofeld_dom.py"
 python3 "$TESTS_DIR/verify_k4r_dom.py"
+python3 "$TESTS_DIR/verify_xd5_dom.py"
 python3 "$TESTS_DIR/verify_deepmind12_dom.py"
 python3 "$TESTS_DIR/verify_jp8000_dom.py"
 
@@ -42,6 +44,7 @@ python3 "$TESTS_DIR/verify_jp8000_dom.py"
 "$JSC" -m "$TESTS_DIR/test_boot_pro800.mjs"
 "$JSC" -m "$TESTS_DIR/test_boot_blofeld.mjs"
 "$JSC" -m "$TESTS_DIR/test_boot_k4r.mjs"
+"$JSC" -m "$TESTS_DIR/test_boot_xd5.mjs"
 "$JSC" -m "$TESTS_DIR/test_boot_deepmind12.mjs"
 "$JSC" -m "$TESTS_DIR/test_boot_jp8000.mjs"
 

@@ -372,6 +372,28 @@ if (sentMidi.length !== sentWhileBlurred) {
 mockHasFocus = true;
 window.dispatchEvent({ type: 'focus' });
 
+// Setup Guide auto-opens on To Synth connect (default unchecked); test nag-until-refused & dismiss
+const setupDlg = elementsById.get('setup-guide-dialog');
+const chkDontShow = elementsById.get('chk-setup-dont-show');
+const btnSetupClose = elementsById.get('btn-setup-close');
+const btnOpenSetup = elementsById.get('btn-open-setup-guide');
+if (!setupDlg?.open || chkDontShow.checked !== false) {
+  throw new Error('Expected Setup Guide modal to auto-open on connect with checkbox unchecked');
+}
+// Close without checking -> still not dismissed
+btnSetupClose.dispatchEvent({ type: 'click' });
+if (setupDlg.open) throw new Error('Expected Setup Guide modal to close on Got It');
+// Reopen via badge menu, check "Don't show", close -> persisted
+btnOpenSetup.dispatchEvent({ type: 'click' });
+if (!setupDlg.open || chkDontShow.checked !== false) {
+  throw new Error('Expected Setup Guide modal reopened via badge menu with checkbox still unchecked');
+}
+chkDontShow.checked = true;
+btnSetupClose.dispatchEvent({ type: 'click' });
+if (setupDlg.open || !JSON.parse(storage.get('roland-jp8000-editor-prefs-v1') || '{}').setupGuideDismissed) {
+  throw new Error('Expected setupGuideDismissed=true persisted after checking Don\'t show');
+}
+
 // Qwerty Play lights To Synth .held (not Keyboard .held) and releases on <select> pointerdown
 const sentBeforeQwerty = sentMidi.length;
 window.dispatchEvent({ type: 'keydown', key: '/', code: 'Slash', preventDefault() {} });

@@ -287,6 +287,16 @@ const engine = createEditorEngine({
       selectOnlyTitle: 'Send Program Change (0–63) to K4/K4r without changing Scratch',
     },
     archiveBrowserSubtitle: 'Audition patches straight into the K4/K4r Edit Buffer (23H) or pull favorites from .json / .syx bank dumps into your active 16-slot bank.',
+    setupGuide: {
+      title: 'Kawai K4 / K4r — Front-Panel Setup',
+      intro: 'Check these settings in the K4/K4r SYSTEM menu before editing or storing:',
+      actions: [
+        '<strong>SYSTEM → RCV EXCL = ON</strong> — required for all SysEx fetch, live editing, and stores.',
+        '<strong>SYSTEM → INT PROTECT = OFF</strong> — required to store patches into Internal Banks <code>A–D</code> (otherwise K4r replies <code>42H Write Protected</code>).',
+        '<strong>SYSTEM → RCV CH</strong> — must match <strong>Channel</strong> in the top bar (Kawai embeds the MIDI Channel inside every SysEx header).',
+      ],
+      logHint: 'K4/K4r setup: SYSTEM RCV EXCL=ON · INT PROTECT=OFF (for Store) · match MIDI Channel',
+    },
     layout: {
       modules: [
         {

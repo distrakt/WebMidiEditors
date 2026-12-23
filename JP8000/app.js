@@ -464,6 +464,19 @@ const engine = createEditorEngine({
       editBufTitle: 'Request current Temporary Patch Edit Buffer (Upper or Lower)',
     },
     archiveBrowserSubtitle: 'Audition patches straight into the JP-8000 Temporary Edit Buffer or pull favorites from .json / .syx files into your active 16-slot group.',
+    setupGuide: {
+      title: 'Roland JP-8000 — Front-Panel Setup',
+      intro: 'Check these settings in the JP-8000 MIDI menu (press EDIT → MIDI):',
+      actions: [
+        '<strong>Tx/Rx Edit = ON</strong> — enables live <code>DT1</code> parameter edits and <strong>Follow Knobs</strong>.',
+        '<strong>MIDI Channel</strong> — set <strong>Channel</strong> in the top bar to match the active Upper/Lower Performance channel.',
+        '<strong>Tx/Rx Mode = MODE 2 (optional)</strong> — enables CC-based <strong>Follow Knobs</strong> alongside SysEx <code>DT1</code>.',
+      ],
+      notes: [
+        '<strong>Device ID = 17</strong> — factory default (<code>10H</code>); the editor auto-captures other Device IDs on the first reply.',
+      ],
+      logHint: 'JP-8000 setup: EDIT -> MIDI Tx/Rx Edit=ON · Device ID=17 · match MIDI Channel',
+    },
     layout: {
       modules: [
         {

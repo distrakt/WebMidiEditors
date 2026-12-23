@@ -724,6 +724,18 @@ const engine = createEditorEngine({
       editBufTitle: 'Request current live Edit Buffer (03H)',
     },
     archiveBrowserSubtitle: 'Audition patches straight into the DeepMind 12 Edit Buffer (04H) or pull favorites from .json / .syx files into your active 16-slot group.',
+    setupGuide: {
+      title: 'Behringer DeepMind 12 — Front-Panel Setup',
+      intro: 'Quick checks under GLOBAL → CONNECTIVITY on your DeepMind 12:',
+      actions: [
+        '<strong>MIDI / USB Receive Channel</strong> — set <strong>Channel</strong> in the top bar to match your DeepMind 12 (or set the synth to <code>ALL</code>).',
+        '<strong>Soft Thru (optional)</strong> — keep <code>SOFT THRU = OFF</code> if you don\'t want notes echoed back to the computer.',
+      ],
+      notes: [
+        '<strong>Auto App Handshake (00H)</strong> — the editor sends App Notify on connect to enable live 14-bit NRPN editing, SysEx dumps, and <strong>Follow Knobs</strong> automatically.',
+      ],
+      logHint: 'DeepMind 12 setup: 00H App Notify auto-sent · match MIDI/USB Channel',
+    },
     layout: {
       modules: [
         {

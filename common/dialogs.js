@@ -1,7 +1,7 @@
 /**
  * Shared Promise-based Unsaved Changes Modal Controller
  * Presents the standard choices when leaving a dirty scratch buffer:
- *   - 'store-origin' (when scratch came from a writable RAM slot)
+ *   - 'store-origin' (when scratch came from a user-writable slot)
  *   - 'store-as'     (open Store To… picker, then continue)
  *   - 'discard'      (discard scratch changes and continue)
  *   - 'cancel'       (stay on current scratch buffer)

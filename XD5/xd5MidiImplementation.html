@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kawai XD-5 — MIDI Implementation &amp; Field Guide</title>
+  <meta name="description" content="Standardized MIDI implementation, 95-byte Single / 453-byte Kit / 9-byte Output Patch maps, 10H/20H/21H/22H SysEx protocol, complete 256-waveform percussion ROM table, and known errata for the Kawai XD-5." />
+  <link rel="stylesheet" href="../common/spec.css" />
+</head>
+<body>
+  <article class="spec-sheet">
+    <header class="spec-header">
+      <div class="spec-header-top">
+        <div class="spec-badge" aria-hidden="true">XD-5</div>
+        <div class="spec-title-wrap">
+          <p class="spec-eyebrow">MIDI IMPLEMENTATION &amp; FIELD GUIDE</p>
+          <h1>Kawai XD-5</h1>
+          <p class="spec-subtitle">16-Bit Digital Percussion Synthesizer (1990)</p>
+        </div>
+        <div class="spec-header-actions">
+          <a class="spec-back-link" href="./index.html" target="webmidi-editor-xd5">Open Editor</a>
+          <a class="spec-back-link" href="../index.html" target="webmidi-editors-index">All Synths</a>
+        </div>
+      </div>
+      <div class="spec-meta-row"><span><strong>Source:</strong> Kawai XD-5 Wave List &amp; MIDI Data Format (OW607B1-C)</span><span><strong>Coverage:</strong> Single (100% — 94 params), Kit (88-key map), Output Patch &amp; 256 ROM Waves</span></div>
+    </header>
+    <div class="spec-body">
+      <div class="spec-facts">
+        <div class="fact-card"><div class="fact-label">Mfr / Machine ID</div><div class="fact-value">40H / 00H 06H (Kawai XD-5)</div><div class="fact-sub">MIDI Channel embedded in byte 2!</div></div>
+        <div class="fact-card"><div class="fact-label">Memory</div><div class="fact-value">64 Singles · 16 Kits · 16 Outs</div><div class="fact-sub">Singles A-1..D-16 (D-16 Scratch)</div></div>
+        <div class="fact-card"><div class="fact-label">Edit Buffer</div><div class="fact-value">None (No 23H Dump)</div><div class="fact-sub">Reserve D-16 (PC 63) as Live Scratch</div></div>
+        <div class="fact-card"><div class="fact-label">Live Edit</div><div class="fact-value">10B SysEx 10H</div><div class="fact-sub">P0–44 Single · P45–61 Kit · P62 Out</div></div>
+        <div class="fact-card"><div class="fact-label">Patch Payloads</div><div class="fact-value">95B Sgl · 453B Kit · 9B Out</div><div class="fact-sub">Checksum = (0xA5 + sum) &amp; 7FH</div></div>
+        <div class="fact-card"><div class="fact-label">Write ACKs</div><div class="fact-value">40H / 41H / 42H / 43H</div><div class="fact-sub">OK / Error / Protect ON / No Card</div></div>
+      </div>
+      <nav class="spec-toc" aria-label="Document sections">
+        <a href="#sec-1">1. Memory &amp; Addressing</a>
+        <a href="#sec-2">2. Connection &amp; Timing</a>
+        <a href="#sec-3">3. Wire Protocol</a>
+        <a href="#sec-4">4. Patch Memory Map</a>
+        <a href="#sec-5">5. Parameter Table</a>
+        <a href="#sec-6">6. Lookup Tables</a>
+        <a href="#sec-7">7. Quirks &amp; Errata</a>
+        <a href="#sec-8">8. Test Vectors &amp; Init</a>
+      </nav>
+
+      <section class="spec-section" id="sec-1">
+        <h2><span class="sec-num">1.</span> Memory Architecture &amp; Slot Addressing</h2>
+        <p>The Kawai XD-5 (1990) is a 16-bit digital percussion synthesizer built on the K4 architecture: 4 independent Sources + DCAs, 2 resonant Digital Filters (DCFs), Pitch Auto-Bend, Ring/AM modulation (S1×S2, S3×S4), 256 ROM percussion/DC waveforms, 88-key Drum Kits, and 6 individual outputs plus stereo mix.</p>
+        <div class="table-wrap"><table class="spec-table">
+          <thead><tr><th>Memory</th><th>Slots</th><th>sub1 / sub2</th><th>Payload / SysEx Size</th><th>Notes</th></tr></thead>
+          <tbody>
+            <tr><td>Internal Singles</td><td class="mono">A-1 .. D-16 (64)</td><td class="mono">00H / 00H..3FH (0..63)</td><td class="mono">95B (s0..s94) → 104B</td><td>4 banks × 16 slots. Editor reserves <strong>D-16 (63)</strong> as live Scratch.</td></tr>
+            <tr><td>Internal Kits</td><td class="mono">Kit 1 .. 16 (16)</td><td class="mono">00H / 40H..4FH (64..79)</td><td class="mono">453B (k0..k452) → 462B</td><td>12B common + 88 keys (A-1..C7) × 5B + checksum.</td></tr>
+            <tr><td>Internal Output Patches</td><td class="mono">Out 1 .. 16 (16)</td><td class="mono">01H / 00H..0FH (0..15)</td><td class="mono">9B (o0..o8) → 18B</td><td>8 submix channels (A..H) Pan / Individual Outs I1–I6 + checksum.</td></tr>
+            <tr><td>External RAM Card</td><td class="mono">Same counts</td><td class="mono">02H (Sgl/Kit), 03H (Out)</td><td class="mono">Same sizes</td><td>Replies <code>43H</code> (No Card) if absent.</td></tr>
+          </tbody>
+        </table></div>
+        <p><strong>Program Change:</strong> <code>0..63</code> = Single <code>A-1..D-16</code>; <code>64..79</code> = Internal Kit <code>1..16</code>; <code>80..95</code> = External Kit <code>1..16</code>. Note that the XD-5 embeds the <strong>MIDI Channel (<code>0..15</code>) in byte 2 of EVERY SysEx frame</strong> — mismatched channel is silently ignored.</p>
+      </section>
+
+      <section class="spec-section" id="sec-2">
+        <h2><span class="sec-num">2.</span> Connection Prerequisites, Handshake &amp; Timing</h2>
+        <ul>
+          <li><strong>MIDI Channel Match (Critical):</strong> Set the editor's <code>Ch</code> to match the XD-5 System MIDI Channel (embedded in byte 2 of every SysEx frame).</li>
+          <li><strong>RCV EXCL = ON:</strong> Required in XD-5 System settings for all SysEx except Universal Device Inquiry (<code>7EH</code>).</li>
+          <li><strong>INT PROTECT = OFF:</strong> Required for <code>20H</code> stores AND for <code>D-16</code> live Scratch writes (otherwise the XD-5 replies <code>42H</code> Write Protect Error).</li>
+        </ul>
+        <div class="table-wrap"><table class="spec-table">
+          <thead><tr><th>Operation</th><th>Recommended Pacing</th><th>Notes</th></tr></thead>
+          <tbody>
+            <tr><td>Live Edit (10B <code>10H</code>)</td><td class="mono">28 ms throttle</td><td>Streams real-time changes for Single <code>P0..44</code>, Kit <code>P45..61</code>, Out <code>P62</code> without writing RAM.</td></tr>
+            <tr><td>Scratch / Audition / Mute (<code>s14</code>)</td><td class="mono">104B <code>20H</code> → D-16 + PC 63</td><td>No <code>23H</code> Edit Buffer exists on XD-5; borrows slot <code>D-16</code> (index 63).</td></tr>
+            <tr><td>Bulk Bank Fetch (15–16 slots)</td><td class="mono">85 ms gap · 1800 ms timeout · 2 retries</td><td>Each <code>00H</code> request returns a 104-byte <code>20H</code> Single dump.</td></tr>
+            <tr><td>Bulk Bank Store (15–16 slots)</td><td class="mono">110 ms / slot</td><td>Confirmed by 7-byte <code>40H</code> Write Complete (or <code>42H</code> Protect error).</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="spec-section" id="sec-3">
+        <h2><span class="sec-num">3.</span> Wire Protocol — SysEx &amp; MIDI Messages</h2>
+        <p>Kawai Mfr ID = <code>40H</code>, Channel = <code>0n</code> (<code>00H..0FH</code>), Group ID = <code>00H</code>, XD-5 Machine ID = <code>06H</code>.</p>
+        <pre class="wire"><span class="cm">1) 00H — One Patch Request (Host -&gt; XD-5, 9 bytes)</span>
+<span class="hi">F0 40</span> &lt;ch&gt; <span class="hi">00 00 06</span> &lt;sub1: 00/02 Sgl+Kit, 01/03 Out&gt; &lt;sub2: 0..63 Sgl, 64..79 Kit, 0..15 Out&gt; <span class="hi">F7</span>
+
+<span class="cm">2) 10H — Single Parameter Send (Host -&gt; XD-5, 10 bytes — live edit)</span>
+<span class="hi">F0 40</span> &lt;ch&gt; <span class="hi">10 00 06</span> &lt;paramNo 0..44&gt; &lt;((ss &amp; 3) &lt;&lt; 1) | ((val &gt;&gt; 7) &amp; 1)&gt; &lt;val &amp; 7FH&gt; <span class="hi">F7</span>
+<span class="cm">   ss = 0..3 selects S1..S4 (or F1..F2 = 0..1); bit 0 of byte 7 carries bit 7 of 8-bit values (Wave P21 0..255).</span>
+
+<span class="cm">3) 10H — Kit Parameter Send (Host -&gt; XD-5, 10 bytes — Phase 2)</span>
+<span class="hi">F0 40</span> &lt;ch&gt; <span class="hi">10 00 06</span> &lt;paramNo 45..61&gt; &lt;keyIdx 0..87 (A-1..C7)&gt; &lt;val &amp; 7FH&gt; <span class="hi">F7</span>
+
+<span class="cm">4) 10H — Output Patch Parameter Send (Host -&gt; XD-5, 10 bytes — Phase 2)</span>
+<span class="hi">F0 40</span> &lt;ch&gt; <span class="hi">10 00 06</span> &lt;3EH / 3DH*&gt; &lt;((submix 0..7) &lt;&lt; 1) | ((val &gt;&gt; 7) &amp; 1)&gt; &lt;val &amp; 7FH&gt; <span class="hi">F7</span>
+
+<span class="cm">5) 20H — One Single Dump (Host &lt;-&gt; XD-5, 104 bytes)</span>
+<span class="hi">F0 40</span> &lt;ch&gt; <span class="hi">20 00 06</span> &lt;sub1: 00/02&gt; &lt;sub2: 00..3F&gt; &lt;95 bytes s0..s94&gt; <span class="hi">F7</span>
+
+<span class="cm">6) 21H / 22H — Block Single Dump (6,089B = 64 Singles) &amp; All Dump (13,481B = 64 Sgl + 16 Kit + 16 Out)</span>
+<span class="hi">F0 40</span> &lt;ch&gt; <span class="hi">21 00 06</span> &lt;sub1: 00/02&gt; <span class="hi">00</span> &lt;64 × 95 bytes&gt; <span class="hi">F7</span>
+
+<span class="cm">7) 40H..43H — Write Status Replies (XD-5 -&gt; Host, 7 bytes)</span>
+<span class="hi">F0 40</span> &lt;ch&gt; <span class="hi">40 00 06 F7</span>  <span class="cm">// 40H = Write Complete · 41H = Error · 42H = Protect ON · 43H = No Card</span></pre>
+        <h3>Checksum Algorithm (<code>s94</code> Single, <code>k452</code> Kit, <code>o8</code> Output)</h3>
+        <pre class="wire">checksum = (0xA5 + sum(payload[0 .. N-2])) &amp; 0x7F</pre>
+      </section>
+
+      <section class="spec-section" id="sec-4">
+        <h2><span class="sec-num">4.</span> Patch Memory Map (Single 95B · Kit 453B · Output 9B)</h2>
+        <h3>Single Data Map (<code>s0..s94</code>, 95 bytes)</h3>
+        <div class="table-wrap"><table class="spec-table">
+          <thead><tr><th>Offsets</th><th>Size</th><th>Section</th><th>Layout</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">s00..s09</td><td class="num">10</td><td>Name</td><td>10-char ASCII name (space-padded, <code>P0..P9</code>)</td></tr>
+            <tr><td class="mono">s10..s17</td><td class="num">8</td><td>Common</td><td>Volume, Output Patch, Submix, Source/Poly/AM flags, S1–S4 Mutes (<code>s14</code>), Auto-Bend Time/Depth/Vel</td></tr>
+            <tr><td class="mono">s18..s45</td><td class="num">28</td><td>Sources S1–S4</td><td>Interleaved 4-byte blocks: Delay, Wave MSB, Wave LSB, Coarse+KeyTrack, Fixed Key, Fine, A.BendSw+VelCurve</td></tr>
+            <tr><td class="mono">s46..s73</td><td class="num">28</td><td>DCAs S1–S4</td><td>Interleaved 4-byte blocks: Level, Attack, Decay, Sustain, Release, Vel→Level, OnVel→Decay</td></tr>
+            <tr><td class="mono">s74..s93</td><td class="num">20</td><td>DCFs F1–F2</td><td>Interleaved 2-byte blocks: Cutoff, Reso, Vel→Cut, EnvDep, EnvVel, Attack, Decay, Sustain, Release, OnVel→Decay</td></tr>
+            <tr><td class="mono">s94</td><td class="num">1</td><td>Checksum</td><td><code>(0xA5 + sum(s0..s93)) &amp; 0x7F</code></td></tr>
+          </tbody>
+        </table></div>
+        <h3>Kit Data Map (<code>k0..k452</code>, 453 bytes) &amp; Output Patch Map (<code>o0..o8</code>, 9 bytes)</h3>
+        <div class="table-wrap"><table class="spec-table">
+          <thead><tr><th>Offsets</th><th>Size</th><th>Section</th><th>Layout</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">k0..k11</td><td class="num">12</td><td>Kit Common</td><td>Name (10 ASCII, <code>P45..54</code>), Volume (<code>P55</code>, 0..100), Output Patch (<code>P56</code>, 0..15 → 1..16)</td></tr>
+            <tr><td class="mono">k12..k451</td><td class="num">440</td><td>88 Keys (A-1..C7)</td><td>88 × 5B <em>(verified hardware order — see Sec. 7 erratum)</em>: <code>+0</code> Single# (<code>P57</code> 0..63), <code>+1</code> Submix (<code>P61</code> 0..7 A..H), <code>+2</code> Level (<code>P60</code> 0..100), <code>+3</code> Pitch Note (<code>P58</code> 0..115), <code>+4</code> Tune (<code>P59</code> 0..100 ±50)</td></tr>
+            <tr><td class="mono">k452</td><td class="num">1</td><td>Kit Checksum</td><td><code>(0xA5 + sum(k0..k451)) &amp; 0x7F</code></td></tr>
+            <tr><td class="mono">o0..o7, o8</td><td class="num">9</td><td>Output Patch</td><td>Submix A..H Pan/Out (<code>P62</code>, <em>verified hardware range</em>: 0..14 = Stereo Pan L7..Center(7)..R7, 15..20 = Indiv Outs I1–I6) + checksum <code>o8</code></td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="spec-section" id="sec-5">
+        <h2><span class="sec-num">5.</span> Complete Single Parameter Table (94 Editable Parameters)</h2>
+        <div class="table-wrap"><table class="spec-table">
+          <thead><tr><th>Byte / Bits</th><th>10H Param</th><th>Parameter</th><th>Range</th><th>Description</th></tr></thead>
+          <tbody><tr><td class="mono">s13 b1..0</td><td class="mono">P13 (ss=0)</td><td>Mode — Source Mode</td><td class="mono">0..2</td><td>One = S1+S2 -&gt; DCF1 (full poly); Twin = S1 -&gt; DCF1, S2 -&gt; DCF2; Double = S1+S2 -&gt; DCF1, S3+S4 -&gt; DCF2</td></tr>
+<tr><td class="mono">s13 b3..2</td><td class="mono">P14 (ss=0)</td><td>Poly — Poly Mode</td><td class="mono">0..2</td><td>Voice allocation: Poly 1, Poly 2, or Solo (monophonic choke)</td></tr>
+<tr><td class="mono">s10</td><td class="mono">P10 (ss=0)</td><td>Volume — Volume</td><td class="mono">0..100</td><td>Single patch master output volume (0–100)</td></tr>
+<tr><td class="mono">s13 b4..4</td><td class="mono">P15 (ss=0)</td><td>AM 1→2 — AM S1 → S2</td><td class="mono">0..1</td><td>Ring/Amplitude modulation of Source 2 by Source 1 (great for metallic percussion)</td></tr>
+<tr><td class="mono">s12 b2..0</td><td class="mono">P12 (ss=0)</td><td>Submix — Submix</td><td class="mono">0..7</td><td>Submix bus A–H (routed to stereo Pan or Individual Outs I1–I6 via Output Patch)</td></tr>
+<tr><td class="mono">s11 b3..0</td><td class="mono">P11 (ss=0)</td><td>Out Patch — Output Patch</td><td class="mono">0..15</td><td>Output Patch 1–16 (defines stereo Pan / Individual Out routing for Submix A–H)</td></tr>
+<tr><td class="mono">s13 b5..5</td><td class="mono">P16 (ss=0)</td><td>AM 3→4 — AM S3 → S4</td><td class="mono">0..1</td><td>Ring/Amplitude modulation of Source 4 by Source 3 (active in Double mode)</td></tr>
+<tr><td class="mono">s15</td><td class="mono">P17 (ss=0)</td><td>A.Bend Time — Auto-Bend Time</td><td class="mono">0..100</td><td>Pitch Auto-Bend sweep duration (0–100) — shapes kick/tom pitch drop</td></tr>
+<tr><td class="mono">s16</td><td class="mono">P18 (ss=0)</td><td>A.Bend Dep — Auto-Bend Depth</td><td class="mono">0..100</td><td>Pitch Auto-Bend initial offset (−50 to +50; positive starts high and drops into the pitch)</td></tr>
+<tr><td class="mono">s17</td><td class="mono">P19 (ss=0)</td><td>Vel→A.Bend — Vel → Depth</td><td class="mono">0..100</td><td>Velocity modulation of Pitch Auto-Bend depth (−50 to +50)</td></tr>
+<tr><td class="mono">s14 b0..0</td><td class="mono">— (20H D-16)</td><td>S1 On — S1 Active</td><td class="mono">0..1 (inv)</td><td>Enable or mute Source 1 (s14 bit 0; updates live via D-16 Scratch dump)</td></tr>
+<tr><td class="mono">s22 b0 + s26</td><td class="mono">P21 (ss=0)</td><td>S1 Wave — Wave</td><td class="mono">0..255</td><td>Source 1 16-bit ROM waveform (1–256: DC, Kicks, Snares, Toms, Cymbals, Perc, Reverse, Body, Split)</td></tr>
+<tr><td class="mono">s30 b5..0</td><td class="mono">P22 (ss=0)</td><td>S1 Coarse — Coarse</td><td class="mono">0..48</td><td>Source 1 coarse pitch (−24 to +24 semitones)</td></tr>
+<tr><td class="mono">s38</td><td class="mono">P25 (ss=0)</td><td>S1 Fine — Fine</td><td class="mono">0..100</td><td>Source 1 fine pitch (−50 to +50)</td></tr>
+<tr><td class="mono">s18</td><td class="mono">P20 (ss=0)</td><td>S1 Delay — S1 Start Delay</td><td class="mono">0..100</td><td>Source 1 onset delay (0–100) for flam, layered transient, or slapback effects</td></tr>
+<tr><td class="mono">s42 b1..1</td><td class="mono">P26 (ss=0)</td><td>S1 A.Bend — S1 A.Bend</td><td class="mono">0..1</td><td>Enable Pitch Auto-Bend envelope on Source 1 (s42 bit 1)</td></tr>
+<tr><td class="mono">s46</td><td class="mono">P28 (ss=0)</td><td>S1 Level — Level</td><td class="mono">0..100</td><td>DCA 1 output level (0–100)</td></tr>
+<tr><td class="mono">s50</td><td class="mono">P29 (ss=0)</td><td>S1 Atk — Attack</td><td class="mono">0..100</td><td>DCA 1 envelope attack time</td></tr>
+<tr><td class="mono">s54</td><td class="mono">P30 (ss=0)</td><td>S1 Dcy — Decay</td><td class="mono">0..100</td><td>DCA 1 envelope decay time</td></tr>
+<tr><td class="mono">s58</td><td class="mono">P31 (ss=0)</td><td>S1 Sus — Sustain</td><td class="mono">0..100</td><td>DCA 1 envelope sustain level</td></tr>
+<tr><td class="mono">s62</td><td class="mono">P32 (ss=0)</td><td>S1 Rel — Release</td><td class="mono">0..100</td><td>DCA 1 envelope release time</td></tr>
+<tr><td class="mono">s66</td><td class="mono">P33 (ss=0)</td><td>S1 Vel→Lvl — Vel → Level</td><td class="mono">0..100</td><td>Velocity sensitivity of DCA 1 level (−50 to +50)</td></tr>
+<tr><td class="mono">s30 b6..6</td><td class="mono">P23 (ss=0)</td><td>S1 FixKey — Fixed Key</td><td class="mono">0..1 (inv)</td><td>Lock Source 1 to a fixed pitch instead of tracking the keyboard (HW bit 6: 0=Fixed Key, 1=Key Track)</td></tr>
+<tr><td class="mono">s34</td><td class="mono">P24 (ss=0)</td><td>S1 FixPitch — Fixed Key Pitch</td><td class="mono">0..115</td><td>Fixed pitch note (C-2 to G7) when Source 1 Fixed Key is ON</td></tr>
+<tr><td class="mono">s42 b4..2</td><td class="mono">P27 (ss=0)</td><td>S1 VelCrv — Vel Curve</td><td class="mono">0..7</td><td>Source 1 velocity response curve (1–8)</td></tr>
+<tr><td class="mono">s70</td><td class="mono">P34 (ss=0)</td><td>S1 Vel→Dcy — OnVel → Decay</td><td class="mono">0..100</td><td>Note-On velocity modulation of DCA 1 decay time (−50 to +50)</td></tr>
+<tr><td class="mono">s14 b1..1</td><td class="mono">— (20H D-16)</td><td>S2 On — S2 Active</td><td class="mono">0..1 (inv)</td><td>Enable or mute Source 2 (s14 bit 1; updates live via D-16 Scratch dump)</td></tr>
+<tr><td class="mono">s23 b0 + s27</td><td class="mono">P21 (ss=1)</td><td>S2 Wave — Wave</td><td class="mono">0..255</td><td>Source 2 16-bit ROM waveform (1–256: DC, Kicks, Snares, Toms, Cymbals, Perc, Reverse, Body, Split)</td></tr>
+<tr><td class="mono">s31 b5..0</td><td class="mono">P22 (ss=1)</td><td>S2 Coarse — Coarse</td><td class="mono">0..48</td><td>Source 2 coarse pitch (−24 to +24 semitones)</td></tr>
+<tr><td class="mono">s39</td><td class="mono">P25 (ss=1)</td><td>S2 Fine — Fine</td><td class="mono">0..100</td><td>Source 2 fine pitch (−50 to +50)</td></tr>
+<tr><td class="mono">s19</td><td class="mono">P20 (ss=1)</td><td>S2 Delay — S2 Start Delay</td><td class="mono">0..100</td><td>Source 2 onset delay (0–100) for flam, layered transient, or slapback effects</td></tr>
+<tr><td class="mono">s43 b1..1</td><td class="mono">P26 (ss=1)</td><td>S2 A.Bend — S2 A.Bend</td><td class="mono">0..1</td><td>Enable Pitch Auto-Bend envelope on Source 2 (s43 bit 1)</td></tr>
+<tr><td class="mono">s47</td><td class="mono">P28 (ss=1)</td><td>S2 Level — Level</td><td class="mono">0..100</td><td>DCA 2 output level (0–100)</td></tr>
+<tr><td class="mono">s51</td><td class="mono">P29 (ss=1)</td><td>S2 Atk — Attack</td><td class="mono">0..100</td><td>DCA 2 envelope attack time</td></tr>
+<tr><td class="mono">s55</td><td class="mono">P30 (ss=1)</td><td>S2 Dcy — Decay</td><td class="mono">0..100</td><td>DCA 2 envelope decay time</td></tr>
+<tr><td class="mono">s59</td><td class="mono">P31 (ss=1)</td><td>S2 Sus — Sustain</td><td class="mono">0..100</td><td>DCA 2 envelope sustain level</td></tr>
+<tr><td class="mono">s63</td><td class="mono">P32 (ss=1)</td><td>S2 Rel — Release</td><td class="mono">0..100</td><td>DCA 2 envelope release time</td></tr>
+<tr><td class="mono">s67</td><td class="mono">P33 (ss=1)</td><td>S2 Vel→Lvl — Vel → Level</td><td class="mono">0..100</td><td>Velocity sensitivity of DCA 2 level (−50 to +50)</td></tr>
+<tr><td class="mono">s31 b6..6</td><td class="mono">P23 (ss=1)</td><td>S2 FixKey — Fixed Key</td><td class="mono">0..1 (inv)</td><td>Lock Source 2 to a fixed pitch instead of tracking the keyboard (HW bit 6: 0=Fixed Key, 1=Key Track)</td></tr>
+<tr><td class="mono">s35</td><td class="mono">P24 (ss=1)</td><td>S2 FixPitch — Fixed Key Pitch</td><td class="mono">0..115</td><td>Fixed pitch note (C-2 to G7) when Source 2 Fixed Key is ON</td></tr>
+<tr><td class="mono">s43 b4..2</td><td class="mono">P27 (ss=1)</td><td>S2 VelCrv — Vel Curve</td><td class="mono">0..7</td><td>Source 2 velocity response curve (1–8)</td></tr>
+<tr><td class="mono">s71</td><td class="mono">P34 (ss=1)</td><td>S2 Vel→Dcy — OnVel → Decay</td><td class="mono">0..100</td><td>Note-On velocity modulation of DCA 2 decay time (−50 to +50)</td></tr>
+<tr><td class="mono">s14 b2..2</td><td class="mono">— (20H D-16)</td><td>S3 On — S3 Active</td><td class="mono">0..1 (inv)</td><td>Enable or mute Source 3 (s14 bit 2; updates live via D-16 Scratch dump)</td></tr>
+<tr><td class="mono">s24 b0 + s28</td><td class="mono">P21 (ss=2)</td><td>S3 Wave — Wave</td><td class="mono">0..255</td><td>Source 3 16-bit ROM waveform (1–256: DC, Kicks, Snares, Toms, Cymbals, Perc, Reverse, Body, Split)</td></tr>
+<tr><td class="mono">s32 b5..0</td><td class="mono">P22 (ss=2)</td><td>S3 Coarse — Coarse</td><td class="mono">0..48</td><td>Source 3 coarse pitch (−24 to +24 semitones)</td></tr>
+<tr><td class="mono">s40</td><td class="mono">P25 (ss=2)</td><td>S3 Fine — Fine</td><td class="mono">0..100</td><td>Source 3 fine pitch (−50 to +50)</td></tr>
+<tr><td class="mono">s20</td><td class="mono">P20 (ss=2)</td><td>S3 Delay — Start Delay</td><td class="mono">0..100</td><td>Source 3 onset delay (0–100) for flam, layered transient, or slapback effects</td></tr>
+<tr><td class="mono">s44 b1..1</td><td class="mono">P26 (ss=2)</td><td>S3 A.Bend — Auto-Bend</td><td class="mono">0..1</td><td>Enable Pitch Auto-Bend envelope on Source 3 (s44 bit 1)</td></tr>
+<tr><td class="mono">s48</td><td class="mono">P28 (ss=2)</td><td>S3 Level — Level</td><td class="mono">0..100</td><td>DCA 3 output level (0–100)</td></tr>
+<tr><td class="mono">s52</td><td class="mono">P29 (ss=2)</td><td>S3 Atk — Attack</td><td class="mono">0..100</td><td>DCA 3 envelope attack time</td></tr>
+<tr><td class="mono">s56</td><td class="mono">P30 (ss=2)</td><td>S3 Dcy — Decay</td><td class="mono">0..100</td><td>DCA 3 envelope decay time</td></tr>
+<tr><td class="mono">s60</td><td class="mono">P31 (ss=2)</td><td>S3 Sus — Sustain</td><td class="mono">0..100</td><td>DCA 3 envelope sustain level</td></tr>
+<tr><td class="mono">s64</td><td class="mono">P32 (ss=2)</td><td>S3 Rel — Release</td><td class="mono">0..100</td><td>DCA 3 envelope release time</td></tr>
+<tr><td class="mono">s68</td><td class="mono">P33 (ss=2)</td><td>S3 Vel→Lvl — Vel → Level</td><td class="mono">0..100</td><td>Velocity sensitivity of DCA 3 level (−50 to +50)</td></tr>
+<tr><td class="mono">s32 b6..6</td><td class="mono">P23 (ss=2)</td><td>S3 FixKey — Fixed Key</td><td class="mono">0..1 (inv)</td><td>Lock Source 3 to a fixed pitch instead of tracking the keyboard (HW bit 6: 0=Fixed Key, 1=Key Track)</td></tr>
+<tr><td class="mono">s36</td><td class="mono">P24 (ss=2)</td><td>S3 FixPitch — Fixed Key Pitch</td><td class="mono">0..115</td><td>Fixed pitch note (C-2 to G7) when Source 3 Fixed Key is ON</td></tr>
+<tr><td class="mono">s44 b4..2</td><td class="mono">P27 (ss=2)</td><td>S3 VelCrv — Vel Curve</td><td class="mono">0..7</td><td>Source 3 velocity response curve (1–8)</td></tr>
+<tr><td class="mono">s72</td><td class="mono">P34 (ss=2)</td><td>S3 Vel→Dcy — OnVel → Decay</td><td class="mono">0..100</td><td>Note-On velocity modulation of DCA 3 decay time (−50 to +50)</td></tr>
+<tr><td class="mono">s14 b3..3</td><td class="mono">— (20H D-16)</td><td>S4 On — S4 Active</td><td class="mono">0..1 (inv)</td><td>Enable or mute Source 4 (s14 bit 3; updates live via D-16 Scratch dump)</td></tr>
+<tr><td class="mono">s25 b0 + s29</td><td class="mono">P21 (ss=3)</td><td>S4 Wave — Wave</td><td class="mono">0..255</td><td>Source 4 16-bit ROM waveform (1–256: DC, Kicks, Snares, Toms, Cymbals, Perc, Reverse, Body, Split)</td></tr>
+<tr><td class="mono">s33 b5..0</td><td class="mono">P22 (ss=3)</td><td>S4 Coarse — Coarse</td><td class="mono">0..48</td><td>Source 4 coarse pitch (−24 to +24 semitones)</td></tr>
+<tr><td class="mono">s41</td><td class="mono">P25 (ss=3)</td><td>S4 Fine — Fine</td><td class="mono">0..100</td><td>Source 4 fine pitch (−50 to +50)</td></tr>
+<tr><td class="mono">s21</td><td class="mono">P20 (ss=3)</td><td>S4 Delay — Start Delay</td><td class="mono">0..100</td><td>Source 4 onset delay (0–100) for flam, layered transient, or slapback effects</td></tr>
+<tr><td class="mono">s45 b1..1</td><td class="mono">P26 (ss=3)</td><td>S4 A.Bend — Auto-Bend</td><td class="mono">0..1</td><td>Enable Pitch Auto-Bend envelope on Source 4 (s45 bit 1)</td></tr>
+<tr><td class="mono">s49</td><td class="mono">P28 (ss=3)</td><td>S4 Level — Level</td><td class="mono">0..100</td><td>DCA 4 output level (0–100)</td></tr>
+<tr><td class="mono">s53</td><td class="mono">P29 (ss=3)</td><td>S4 Atk — Attack</td><td class="mono">0..100</td><td>DCA 4 envelope attack time</td></tr>
+<tr><td class="mono">s57</td><td class="mono">P30 (ss=3)</td><td>S4 Dcy — Decay</td><td class="mono">0..100</td><td>DCA 4 envelope decay time</td></tr>
+<tr><td class="mono">s61</td><td class="mono">P31 (ss=3)</td><td>S4 Sus — Sustain</td><td class="mono">0..100</td><td>DCA 4 envelope sustain level</td></tr>
+<tr><td class="mono">s65</td><td class="mono">P32 (ss=3)</td><td>S4 Rel — Release</td><td class="mono">0..100</td><td>DCA 4 envelope release time</td></tr>
+<tr><td class="mono">s69</td><td class="mono">P33 (ss=3)</td><td>S4 Vel→Lvl — Vel → Level</td><td class="mono">0..100</td><td>Velocity sensitivity of DCA 4 level (−50 to +50)</td></tr>
+<tr><td class="mono">s33 b6..6</td><td class="mono">P23 (ss=3)</td><td>S4 FixKey — Fixed Key</td><td class="mono">0..1 (inv)</td><td>Lock Source 4 to a fixed pitch instead of tracking the keyboard (HW bit 6: 0=Fixed Key, 1=Key Track)</td></tr>
+<tr><td class="mono">s37</td><td class="mono">P24 (ss=3)</td><td>S4 FixPitch — Fixed Key Pitch</td><td class="mono">0..115</td><td>Fixed pitch note (C-2 to G7) when Source 4 Fixed Key is ON</td></tr>
+<tr><td class="mono">s45 b4..2</td><td class="mono">P27 (ss=3)</td><td>S4 VelCrv — Vel Curve</td><td class="mono">0..7</td><td>Source 4 velocity response curve (1–8)</td></tr>
+<tr><td class="mono">s73</td><td class="mono">P34 (ss=3)</td><td>S4 Vel→Dcy — OnVel → Decay</td><td class="mono">0..100</td><td>Note-On velocity modulation of DCA 4 decay time (−50 to +50)</td></tr>
+<tr><td class="mono">s74</td><td class="mono">P35 (ss=0)</td><td>DCF1 Cut — Cutoff</td><td class="mono">0..100</td><td>DCF 1 low-pass filter cutoff frequency (0–100)</td></tr>
+<tr><td class="mono">s76 b2..0</td><td class="mono">P36 (ss=0)</td><td>DCF1 Res — Resonance</td><td class="mono">0..7</td><td>DCF 1 filter resonance (1–8)</td></tr>
+<tr><td class="mono">s78</td><td class="mono">P37 (ss=0)</td><td>DCF1 Vel→Cut — Vel → Cutoff</td><td class="mono">0..100</td><td>Velocity modulation of DCF 1 cutoff (−50 to +50)</td></tr>
+<tr><td class="mono">s80</td><td class="mono">P38 (ss=0)</td><td>DCF1 EnvDep — Env Depth</td><td class="mono">0..100</td><td>DCF 1 filter envelope depth (−50 to +50)</td></tr>
+<tr><td class="mono">s82</td><td class="mono">P39 (ss=0)</td><td>DCF1 Vel→Env — Vel → Env Depth</td><td class="mono">0..100</td><td>Velocity modulation of DCF 1 envelope depth (−50 to +50)</td></tr>
+<tr><td class="mono">s84</td><td class="mono">P40 (ss=0)</td><td>DCF1 Atk — Attack</td><td class="mono">0..100</td><td>DCF 1 envelope attack time</td></tr>
+<tr><td class="mono">s86</td><td class="mono">P41 (ss=0)</td><td>DCF1 Dcy — Decay</td><td class="mono">0..100</td><td>DCF 1 envelope decay time</td></tr>
+<tr><td class="mono">s88</td><td class="mono">P42 (ss=0)</td><td>DCF1 Sus — Sustain</td><td class="mono">0..100</td><td>DCF 1 envelope sustain level</td></tr>
+<tr><td class="mono">s90</td><td class="mono">P43 (ss=0)</td><td>DCF1 Rel — Release</td><td class="mono">0..100</td><td>DCF 1 envelope release time</td></tr>
+<tr><td class="mono">s92</td><td class="mono">P44 (ss=0)</td><td>DCF1 Vel→Dcy — OnVel → Decay</td><td class="mono">0..100</td><td>Note-On velocity modulation of DCF 1 envelope decay (−50 to +50)</td></tr>
+<tr><td class="mono">s75</td><td class="mono">P35 (ss=1)</td><td>DCF2 Cut — Cutoff</td><td class="mono">0..100</td><td>DCF 2 low-pass filter cutoff frequency (0–100)</td></tr>
+<tr><td class="mono">s77 b2..0</td><td class="mono">P36 (ss=1)</td><td>DCF2 Res — Resonance</td><td class="mono">0..7</td><td>DCF 2 filter resonance (1–8)</td></tr>
+<tr><td class="mono">s79</td><td class="mono">P37 (ss=1)</td><td>DCF2 Vel→Cut — Vel → Cutoff</td><td class="mono">0..100</td><td>Velocity modulation of DCF 2 cutoff (−50 to +50)</td></tr>
+<tr><td class="mono">s81</td><td class="mono">P38 (ss=1)</td><td>DCF2 EnvDep — Env Depth</td><td class="mono">0..100</td><td>DCF 2 filter envelope depth (−50 to +50)</td></tr>
+<tr><td class="mono">s83</td><td class="mono">P39 (ss=1)</td><td>DCF2 Vel→Env — Vel → Env Depth</td><td class="mono">0..100</td><td>Velocity modulation of DCF 2 envelope depth (−50 to +50)</td></tr>
+<tr><td class="mono">s85</td><td class="mono">P40 (ss=1)</td><td>DCF2 Atk — Attack</td><td class="mono">0..100</td><td>DCF 2 envelope attack time</td></tr>
+<tr><td class="mono">s87</td><td class="mono">P41 (ss=1)</td><td>DCF2 Dcy — Decay</td><td class="mono">0..100</td><td>DCF 2 envelope decay time</td></tr>
+<tr><td class="mono">s89</td><td class="mono">P42 (ss=1)</td><td>DCF2 Sus — Sustain</td><td class="mono">0..100</td><td>DCF 2 envelope sustain level</td></tr>
+<tr><td class="mono">s91</td><td class="mono">P43 (ss=1)</td><td>DCF2 Rel — Release</td><td class="mono">0..100</td><td>DCF 2 envelope release time</td></tr>
+<tr><td class="mono">s93</td><td class="mono">P44 (ss=1)</td><td>DCF2 Vel→Dcy — OnVel → Decay</td><td class="mono">0..100</td><td>Note-On velocity modulation of DCF 2 envelope decay (−50 to +50)</td></tr></tbody>
+        </table></div>
+      </section>
+
+      <section class="spec-section" id="sec-6">
+        <h2><span class="sec-num">6.</span> Lookup Tables — Modes &amp; Complete 256 XD-5 ROM Waves</h2>
+        <h3>Source Modes (s13 b1..0) · Poly Modes (s13 b3..2) · Submixes (s12)</h3>
+        <div class="enum-grid">
+          <div class="enum-item"><span class="enum-idx">Src 0:</span><span>One</span></div><div class="enum-item"><span class="enum-idx">Src 1:</span><span>Twin</span></div><div class="enum-item"><span class="enum-idx">Src 2:</span><span>Double</span></div>
+          <div class="enum-item"><span class="enum-idx">Poly 0:</span><span>Poly 1</span></div><div class="enum-item"><span class="enum-idx">Poly 1:</span><span>Poly 2</span></div><div class="enum-item"><span class="enum-idx">Poly 2:</span><span>Solo</span></div>
+          <div class="enum-item"><span class="enum-idx">Sub 0:</span><span>A</span></div><div class="enum-item"><span class="enum-idx">Sub 1:</span><span>B</span></div><div class="enum-item"><span class="enum-idx">Sub 2:</span><span>C</span></div><div class="enum-item"><span class="enum-idx">Sub 3:</span><span>D</span></div><div class="enum-item"><span class="enum-idx">Sub 4:</span><span>E</span></div><div class="enum-item"><span class="enum-idx">Sub 5:</span><span>F</span></div><div class="enum-item"><span class="enum-idx">Sub 6:</span><span>G</span></div><div class="enum-item"><span class="enum-idx">Sub 7:</span><span>H</span></div>
+        </div>
+        <h3>Complete 256 ROM Waveforms (001..256 — Transcribed from Official XD-5 Wave List)</h3>
+        <div class="enum-grid"><div class="enum-item"><span class="enum-idx">001:</span><span>SINE</span></div><div class="enum-item"><span class="enum-idx">002:</span><span>SINE 13</span></div><div class="enum-item"><span class="enum-idx">003:</span><span>BRASS</span></div><div class="enum-item"><span class="enum-idx">004:</span><span>SQUARE 1</span></div><div class="enum-item"><span class="enum-idx">005:</span><span>RANDOM</span></div><div class="enum-item"><span class="enum-idx">006:</span><span>E. PNO 1</span></div><div class="enum-item"><span class="enum-idx">007:</span><span>E. BASS 1</span></div><div class="enum-item"><span class="enum-idx">008:</span><span>AC. BASS 1</span></div><div class="enum-item"><span class="enum-idx">009:</span><span>E. PNO 2</span></div><div class="enum-item"><span class="enum-idx">010:</span><span>E. PNO 3</span></div><div class="enum-item"><span class="enum-idx">011:</span><span>E. PNO 4</span></div><div class="enum-item"><span class="enum-idx">012:</span><span>DBL. REED</span></div><div class="enum-item"><span class="enum-idx">013:</span><span>SAWTOOTH</span></div><div class="enum-item"><span class="enum-idx">014:</span><span>E. PNO 5</span></div><div class="enum-item"><span class="enum-idx">015:</span><span>E. PNO 6</span></div><div class="enum-item"><span class="enum-idx">016:</span><span>HARMONICS 1</span></div><div class="enum-item"><span class="enum-idx">017:</span><span>E. BASS 2</span></div><div class="enum-item"><span class="enum-idx">018:</span><span>E. BASS 3</span></div><div class="enum-item"><span class="enum-idx">019:</span><span>BELL 1</span></div><div class="enum-item"><span class="enum-idx">020:</span><span>E. PNO 7</span></div><div class="enum-item"><span class="enum-idx">021:</span><span>CHIME 1</span></div><div class="enum-item"><span class="enum-idx">022:</span><span>HARMONICS 2</span></div><div class="enum-item"><span class="enum-idx">023:</span><span>CHIME 2</span></div><div class="enum-item"><span class="enum-idx">024:</span><span>ORGAN MELLOW</span></div><div class="enum-item"><span class="enum-idx">025:</span><span>ORGAN BRIGHT</span></div><div class="enum-item"><span class="enum-idx">026:</span><span>HARMONICS 5</span></div><div class="enum-item"><span class="enum-idx">027:</span><span>HIGH HARM 1</span></div><div class="enum-item"><span class="enum-idx">028:</span><span>HIGH HARM 2</span></div><div class="enum-item"><span class="enum-idx">029:</span><span>HARMONICS 4</span></div><div class="enum-item"><span class="enum-idx">030:</span><span>HARMONICS 5</span></div><div class="enum-item"><span class="enum-idx">031:</span><span>HIGH HARM 3</span></div><div class="enum-item"><span class="enum-idx">032:</span><span>HIGH HARM 4</span></div><div class="enum-item"><span class="enum-idx">033:</span><span>FRETLESS BASS</span></div><div class="enum-item"><span class="enum-idx">034:</span><span>SQUARE 2</span></div><div class="enum-item"><span class="enum-idx">035:</span><span>OCTAVE SQUARE</span></div><div class="enum-item"><span class="enum-idx">036:</span><span>PULSE</span></div><div class="enum-item"><span class="enum-idx">037:</span><span>AC. BASS 2</span></div><div class="enum-item"><span class="enum-idx">038:</span><span>E. BASS 4</span></div><div class="enum-item"><span class="enum-idx">039:</span><span>AC. BASS 3</span></div><div class="enum-item"><span class="enum-idx">040:</span><span>BELL 2</span></div><div class="enum-item"><span class="enum-idx">041:</span><span>PIANO</span></div><div class="enum-item"><span class="enum-idx">042:</span><span>SUB WOOFER</span></div><div class="enum-item"><span class="enum-idx">043:</span><span>DRY KICK</span></div><div class="enum-item"><span class="enum-idx">044:</span><span>DRY LITE KICK</span></div><div class="enum-item"><span class="enum-idx">045:</span><span>ULTRA KICK</span></div><div class="enum-item"><span class="enum-idx">046:</span><span>CAN KICK</span></div><div class="enum-item"><span class="enum-idx">047:</span><span>BIG ROOM</span></div><div class="enum-item"><span class="enum-idx">048:</span><span>SURDU</span></div><div class="enum-item"><span class="enum-idx">049:</span><span>BOB KICK</span></div><div class="enum-item"><span class="enum-idx">050:</span><span>STWCOPEQ SN</span></div><div class="enum-item"><span class="enum-idx">051:</span><span>JAZZ SN</span></div><div class="enum-item"><span class="enum-idx">052:</span><span>7 MAPLE SN</span></div><div class="enum-item"><span class="enum-idx">053:</span><span>RADIO SN</span></div><div class="enum-item"><span class="enum-idx">054:</span><span>DEEP SN</span></div><div class="enum-item"><span class="enum-idx">055:</span><span>COMPREGGAE</span></div><div class="enum-item"><span class="enum-idx">056:</span><span>CLANK SN</span></div><div class="enum-item"><span class="enum-idx">057:</span><span>POP SNARE</span></div><div class="enum-item"><span class="enum-idx">058:</span><span>CAMEO SNARE</span></div><div class="enum-item"><span class="enum-idx">059:</span><span>BOB SNARE</span></div><div class="enum-item"><span class="enum-idx">060:</span><span>X STICK</span></div><div class="enum-item"><span class="enum-idx">061:</span><span>BOB RIM</span></div><div class="enum-item"><span class="enum-idx">062:</span><span>POWER TOM 10</span></div><div class="enum-item"><span class="enum-idx">063:</span><span>POWER TOM 12</span></div><div class="enum-item"><span class="enum-idx">064:</span><span>POWER TOM 16</span></div><div class="enum-item"><span class="enum-idx">065:</span><span>KITCHEN TOM HI</span></div><div class="enum-item"><span class="enum-idx">066:</span><span>KITCHEN TOM LOW</span></div><div class="enum-item"><span class="enum-idx">067:</span><span>PLANT TOM</span></div><div class="enum-item"><span class="enum-idx">068:</span><span>HH OPEN</span></div><div class="enum-item"><span class="enum-idx">069:</span><span>HH CLOSED</span></div><div class="enum-item"><span class="enum-idx">070:</span><span>HH FOOT</span></div><div class="enum-item"><span class="enum-idx">071:</span><span>BOB HAT</span></div><div class="enum-item"><span class="enum-idx">072:</span><span>SIDE CYMBAL</span></div><div class="enum-item"><span class="enum-idx">073:</span><span>HEAVY EDGE</span></div><div class="enum-item"><span class="enum-idx">074:</span><span>BELL</span></div><div class="enum-item"><span class="enum-idx">075:</span><span>LIGHT EDGE</span></div><div class="enum-item"><span class="enum-idx">076:</span><span>BOB CLAPS</span></div><div class="enum-item"><span class="enum-idx">077:</span><span>THE SNAP</span></div><div class="enum-item"><span class="enum-idx">078:</span><span>CONGA OPEN</span></div><div class="enum-item"><span class="enum-idx">079:</span><span>CONGA SLAP</span></div><div class="enum-item"><span class="enum-idx">080:</span><span>BOB TOM</span></div><div class="enum-item"><span class="enum-idx">081:</span><span>BONGO</span></div><div class="enum-item"><span class="enum-idx">082:</span><span>TIMBALE HI</span></div><div class="enum-item"><span class="enum-idx">083:</span><span>TIMBALE LO</span></div><div class="enum-item"><span class="enum-idx">084:</span><span>TABLA</span></div><div class="enum-item"><span class="enum-idx">085:</span><span>TALKING DRUM</span></div><div class="enum-item"><span class="enum-idx">086:</span><span>UDU</span></div><div class="enum-item"><span class="enum-idx">087:</span><span>SLIT DRUM</span></div><div class="enum-item"><span class="enum-idx">088:</span><span>WOOD BLOCK</span></div><div class="enum-item"><span class="enum-idx">089:</span><span>XYLOPHONE</span></div><div class="enum-item"><span class="enum-idx">090:</span><span>CLAVE</span></div><div class="enum-item"><span class="enum-idx">091:</span><span>BOB CLAVE</span></div><div class="enum-item"><span class="enum-idx">092:</span><span>CASTANET</span></div><div class="enum-item"><span class="enum-idx">093:</span><span>COWBELL</span></div><div class="enum-item"><span class="enum-idx">094:</span><span>AGOGO</span></div><div class="enum-item"><span class="enum-idx">095:</span><span>BOB COWBELL</span></div><div class="enum-item"><span class="enum-idx">096:</span><span>TAMBOURINE</span></div><div class="enum-item"><span class="enum-idx">097:</span><span>TRIANGLE</span></div><div class="enum-item"><span class="enum-idx">098:</span><span>WUHAN GONG</span></div><div class="enum-item"><span class="enum-idx">099:</span><span>MARK CHIME</span></div><div class="enum-item"><span class="enum-idx">100:</span><span>WHISTLE</span></div><div class="enum-item"><span class="enum-idx">101:</span><span>CUICA</span></div><div class="enum-item"><span class="enum-idx">102:</span><span>CABASA</span></div><div class="enum-item"><span class="enum-idx">103:</span><span>SHAKER LOOP</span></div><div class="enum-item"><span class="enum-idx">104:</span><span>SHAKER 1 SHOT</span></div><div class="enum-item"><span class="enum-idx">105:</span><span>ANALOG MARACA</span></div><div class="enum-item"><span class="enum-idx">106:</span><span>BRASS HIT</span></div><div class="enum-item"><span class="enum-idx">107:</span><span>TIMPANI</span></div><div class="enum-item"><span class="enum-idx">108:</span><span>BASS</span></div><div class="enum-item"><span class="enum-idx">109:</span><span>BOTTLE</span></div><div class="enum-item"><span class="enum-idx">110:</span><span>ICE BELL</span></div><div class="enum-item"><span class="enum-idx">111:</span><span>PIPE</span></div><div class="enum-item"><span class="enum-idx">112:</span><span>NEW DOOR</span></div><div class="enum-item"><span class="enum-idx">113:</span><span>CLICK</span></div><div class="enum-item"><span class="enum-idx">114:</span><span>METAL HIT</span></div><div class="enum-item"><span class="enum-idx">115:</span><span>GLASS MAX</span></div><div class="enum-item"><span class="enum-idx">116:</span><span>WHITE NOISE</span></div><div class="enum-item"><span class="enum-idx">117:</span><span>R DRY KICK</span></div><div class="enum-item"><span class="enum-idx">118:</span><span>R DRY LITE KICK</span></div><div class="enum-item"><span class="enum-idx">119:</span><span>R ULTRA KICK</span></div><div class="enum-item"><span class="enum-idx">120:</span><span>R CAN KICK</span></div><div class="enum-item"><span class="enum-idx">121:</span><span>R BIG ROOM</span></div><div class="enum-item"><span class="enum-idx">122:</span><span>R SURDU</span></div><div class="enum-item"><span class="enum-idx">123:</span><span>R BOB KICK</span></div><div class="enum-item"><span class="enum-idx">124:</span><span>R STWCOPEQ SN</span></div><div class="enum-item"><span class="enum-idx">125:</span><span>R JAZZ SN</span></div><div class="enum-item"><span class="enum-idx">126:</span><span>R 7 MAPLE SN</span></div><div class="enum-item"><span class="enum-idx">127:</span><span>R RADIO SN</span></div><div class="enum-item"><span class="enum-idx">128:</span><span>R DEEP SN</span></div><div class="enum-item"><span class="enum-idx">129:</span><span>R COMPREGGAE SN</span></div><div class="enum-item"><span class="enum-idx">130:</span><span>R CLANK SN</span></div><div class="enum-item"><span class="enum-idx">131:</span><span>R POP SNARE</span></div><div class="enum-item"><span class="enum-idx">132:</span><span>R CAMEO SNARE</span></div><div class="enum-item"><span class="enum-idx">133:</span><span>R BOB SNARE</span></div><div class="enum-item"><span class="enum-idx">134:</span><span>R X STICK</span></div><div class="enum-item"><span class="enum-idx">135:</span><span>R BOB RIM</span></div><div class="enum-item"><span class="enum-idx">136:</span><span>R POWER TOM 10</span></div><div class="enum-item"><span class="enum-idx">137:</span><span>R POWER TOM 12</span></div><div class="enum-item"><span class="enum-idx">138:</span><span>R POWER TOM 16</span></div><div class="enum-item"><span class="enum-idx">139:</span><span>R KITCHEN TOM HI</span></div><div class="enum-item"><span class="enum-idx">140:</span><span>R KITCHEN TOM LOW</span></div><div class="enum-item"><span class="enum-idx">141:</span><span>R PLANT TOM</span></div><div class="enum-item"><span class="enum-idx">142:</span><span>R HH OPEN</span></div><div class="enum-item"><span class="enum-idx">143:</span><span>R HH CLOSED</span></div><div class="enum-item"><span class="enum-idx">144:</span><span>R HH FOOT</span></div><div class="enum-item"><span class="enum-idx">145:</span><span>R BOB HAT</span></div><div class="enum-item"><span class="enum-idx">146:</span><span>R SIDE CYMBAL</span></div><div class="enum-item"><span class="enum-idx">147:</span><span>R HEAVY EDGE</span></div><div class="enum-item"><span class="enum-idx">148:</span><span>R BELL</span></div><div class="enum-item"><span class="enum-idx">149:</span><span>R LIGHT EDGE</span></div><div class="enum-item"><span class="enum-idx">150:</span><span>R BOB CLAPS</span></div><div class="enum-item"><span class="enum-idx">151:</span><span>R SNAP</span></div><div class="enum-item"><span class="enum-idx">152:</span><span>R CONGA OPEN</span></div><div class="enum-item"><span class="enum-idx">153:</span><span>R CONGA SLAP</span></div><div class="enum-item"><span class="enum-idx">154:</span><span>R BOB TOM</span></div><div class="enum-item"><span class="enum-idx">155:</span><span>R BONGO</span></div><div class="enum-item"><span class="enum-idx">156:</span><span>R TIMBALE HI</span></div><div class="enum-item"><span class="enum-idx">157:</span><span>R TIMBALE LO</span></div><div class="enum-item"><span class="enum-idx">158:</span><span>R TALKING DRUM</span></div><div class="enum-item"><span class="enum-idx">159:</span><span>R UDU</span></div><div class="enum-item"><span class="enum-idx">160:</span><span>R SLIT DRUM</span></div><div class="enum-item"><span class="enum-idx">161:</span><span>R WOOD BLOCK</span></div><div class="enum-item"><span class="enum-idx">162:</span><span>R XYLOPHONE</span></div><div class="enum-item"><span class="enum-idx">163:</span><span>R CLAVE</span></div><div class="enum-item"><span class="enum-idx">164:</span><span>R BOB CLAVE</span></div><div class="enum-item"><span class="enum-idx">165:</span><span>R CASTANET</span></div><div class="enum-item"><span class="enum-idx">166:</span><span>R COWBELL</span></div><div class="enum-item"><span class="enum-idx">167:</span><span>R AGOGO</span></div><div class="enum-item"><span class="enum-idx">168:</span><span>R BOB COWBELL</span></div><div class="enum-item"><span class="enum-idx">169:</span><span>R TAMBOURINE</span></div><div class="enum-item"><span class="enum-idx">170:</span><span>R WUHAN GONG</span></div><div class="enum-item"><span class="enum-idx">171:</span><span>R MARK CHIME</span></div><div class="enum-item"><span class="enum-idx">172:</span><span>R WHISTLE</span></div><div class="enum-item"><span class="enum-idx">173:</span><span>R CUICA</span></div><div class="enum-item"><span class="enum-idx">174:</span><span>R CABASA</span></div><div class="enum-item"><span class="enum-idx">175:</span><span>R SHAKER 1 SHOT</span></div><div class="enum-item"><span class="enum-idx">176:</span><span>R ANALOG MARACA</span></div><div class="enum-item"><span class="enum-idx">177:</span><span>R BRASS HIT</span></div><div class="enum-item"><span class="enum-idx">178:</span><span>R TIMPANI</span></div><div class="enum-item"><span class="enum-idx">179:</span><span>R BASS</span></div><div class="enum-item"><span class="enum-idx">180:</span><span>R ICE BELL</span></div><div class="enum-item"><span class="enum-idx">181:</span><span>R PIPE</span></div><div class="enum-item"><span class="enum-idx">182:</span><span>R NEW DOOR</span></div><div class="enum-item"><span class="enum-idx">183:</span><span>R CLICK</span></div><div class="enum-item"><span class="enum-idx">184:</span><span>R METAL HIT</span></div><div class="enum-item"><span class="enum-idx">185:</span><span>R GLASS MAX</span></div><div class="enum-item"><span class="enum-idx">186:</span><span>SLIT DRUM REPEAT</span></div><div class="enum-item"><span class="enum-idx">187:</span><span>WOOD BLOCK REPEAT</span></div><div class="enum-item"><span class="enum-idx">188:</span><span>METAL HIT REPEAT</span></div><div class="enum-item"><span class="enum-idx">189:</span><span>B DRY KICK</span></div><div class="enum-item"><span class="enum-idx">190:</span><span>B DRY LITE KICK</span></div><div class="enum-item"><span class="enum-idx">191:</span><span>B ULTRA KICK</span></div><div class="enum-item"><span class="enum-idx">192:</span><span>B CAN KICK</span></div><div class="enum-item"><span class="enum-idx">193:</span><span>B BIG ROOM KICK</span></div><div class="enum-item"><span class="enum-idx">194:</span><span>B STWCOPEQ SN</span></div><div class="enum-item"><span class="enum-idx">195:</span><span>B JAZZ SN</span></div><div class="enum-item"><span class="enum-idx">196:</span><span>B 7 MAPLE SN</span></div><div class="enum-item"><span class="enum-idx">197:</span><span>B RADIO SN</span></div><div class="enum-item"><span class="enum-idx">198:</span><span>B DEEP SN</span></div><div class="enum-item"><span class="enum-idx">199:</span><span>B COMPREGGAE</span></div><div class="enum-item"><span class="enum-idx">200:</span><span>B CLANK SN</span></div><div class="enum-item"><span class="enum-idx">201:</span><span>B POP SNARE</span></div><div class="enum-item"><span class="enum-idx">202:</span><span>B CAMEO SNARE</span></div><div class="enum-item"><span class="enum-idx">203:</span><span>B BOB SNARE</span></div><div class="enum-item"><span class="enum-idx">204:</span><span>B X STICK</span></div><div class="enum-item"><span class="enum-idx">205:</span><span>B POWER TOM 10</span></div><div class="enum-item"><span class="enum-idx">206:</span><span>B POWER TOM 12</span></div><div class="enum-item"><span class="enum-idx">207:</span><span>B POWER TOM 16</span></div><div class="enum-item"><span class="enum-idx">208:</span><span>B KITCHEN TOM HI</span></div><div class="enum-item"><span class="enum-idx">209:</span><span>B KITCHEN TOM LOW</span></div><div class="enum-item"><span class="enum-idx">210:</span><span>B PLANT TOM</span></div><div class="enum-item"><span class="enum-idx">211:</span><span>B SIDE CYMBAL</span></div><div class="enum-item"><span class="enum-idx">212:</span><span>B HEAVY EDGE</span></div><div class="enum-item"><span class="enum-idx">213:</span><span>B BELL</span></div><div class="enum-item"><span class="enum-idx">214:</span><span>B LIGHT EDGE</span></div><div class="enum-item"><span class="enum-idx">215:</span><span>B CONGA OPEN</span></div><div class="enum-item"><span class="enum-idx">216:</span><span>B CONGA SLAP</span></div><div class="enum-item"><span class="enum-idx">217:</span><span>B BONGO</span></div><div class="enum-item"><span class="enum-idx">218:</span><span>B TIMBALE LO</span></div><div class="enum-item"><span class="enum-idx">219:</span><span>B WUHAN GONG</span></div><div class="enum-item"><span class="enum-idx">220:</span><span>B TIMPANI</span></div><div class="enum-item"><span class="enum-idx">221:</span><span>B ICE BELL</span></div><div class="enum-item"><span class="enum-idx">222:</span><span>B PIPE</span></div><div class="enum-item"><span class="enum-idx">223:</span><span>B NEW DOOR</span></div><div class="enum-item"><span class="enum-idx">224:</span><span>B METAL HIT</span></div><div class="enum-item"><span class="enum-idx">225:</span><span>SH DRY LITE KICK</span></div><div class="enum-item"><span class="enum-idx">226:</span><span>SH RADIO SN</span></div><div class="enum-item"><span class="enum-idx">227:</span><span>SH CLANK SN</span></div><div class="enum-item"><span class="enum-idx">228:</span><span>SH POWER TOM 10</span></div><div class="enum-item"><span class="enum-idx">229:</span><span>SH PLANT TOM</span></div><div class="enum-item"><span class="enum-idx">230:</span><span>SH SIDE CYMBAL</span></div><div class="enum-item"><span class="enum-idx">231:</span><span>RH DRY KICK</span></div><div class="enum-item"><span class="enum-idx">232:</span><span>RH 7 MAPLE SN</span></div><div class="enum-item"><span class="enum-idx">233:</span><span>RH HH OPEN</span></div><div class="enum-item"><span class="enum-idx">234:</span><span>OMNI 1</span></div><div class="enum-item"><span class="enum-idx">235:</span><span>OMNI 2</span></div><div class="enum-item"><span class="enum-idx">236:</span><span>OMNI 3</span></div><div class="enum-item"><span class="enum-idx">237:</span><span>OMNI 4</span></div><div class="enum-item"><span class="enum-idx">238:</span><span>OMNI 5</span></div><div class="enum-item"><span class="enum-idx">239:</span><span>OMNI 6</span></div><div class="enum-item"><span class="enum-idx">240:</span><span>OMNI 7</span></div><div class="enum-item"><span class="enum-idx">241:</span><span>OMNI 8</span></div><div class="enum-item"><span class="enum-idx">242:</span><span>OMNI 9</span></div><div class="enum-item"><span class="enum-idx">243:</span><span>OMNI 10</span></div><div class="enum-item"><span class="enum-idx">244:</span><span>OMNI 11</span></div><div class="enum-item"><span class="enum-idx">245:</span><span>OMNI 12</span></div><div class="enum-item"><span class="enum-idx">246:</span><span>OMNI 13</span></div><div class="enum-item"><span class="enum-idx">247:</span><span>OMNI 14</span></div><div class="enum-item"><span class="enum-idx">248:</span><span>OMNI 15</span></div><div class="enum-item"><span class="enum-idx">249:</span><span>RANDOM NOISE 1</span></div><div class="enum-item"><span class="enum-idx">250:</span><span>RANDOM NOISE 2</span></div><div class="enum-item"><span class="enum-idx">251:</span><span>RANDOM NOISE 3</span></div><div class="enum-item"><span class="enum-idx">252:</span><span>RANDOM NOISE 4</span></div><div class="enum-item"><span class="enum-idx">253:</span><span>SP1 STANDARD A GROUP</span></div><div class="enum-item"><span class="enum-idx">254:</span><span>SP2 STANDARD B GROUP</span></div><div class="enum-item"><span class="enum-idx">255:</span><span>SP3 LATIN GROUP</span></div><div class="enum-item"><span class="enum-idx">256:</span><span>SP4 HH GROUP</span></div></div>
+      </section>
+
+      <section class="spec-section" id="sec-7">
+        <h2><span class="sec-num">7.</span> Hardware Quirks, Manual Errata &amp; Pitfalls</h2>
+        <div class="callout errata">
+          <div class="callout-title"><span class="callout-tag">Architecture Difference vs. K4/K4r</span> No 23H Edit Buffer Dump</div>
+          <p>Unlike the K4/K4r, the XD-5 Exclusive Function Table has <strong>no <code>23H</code> Edit Buffer Dump</strong>. Full-patch auditioning, Resend, Compare, Init, and <code>s14</code> Source Mute updates must write a 104-byte <code>20H</code> dump to a borrowed slot (<code>D-16</code>, index 63) followed by <code>PC 63</code>, which requires <code>INT PROTECT = OFF</code>.</p>
+        </div>
+        <div class="callout errata">
+          <div class="callout-title"><span class="callout-tag">Manual Bit Polarity</span> s14 Source Mute &amp; s30 Bit 6 Key Track</div>
+          <p>Like the K4 manual, page 8 of the XD-5 manual prints <code>s14</code> as <code>0/mute, 1/not mute</code> (real K4r hardware uses the opposite: <code>0 = Active, 1 = Muted</code> — confirm on live XD-5!). On <code>s30..s33</code> bit 6, the XD-5 manual explicitly labels it <code>S1 key track (0/off, 1/on)</code>, meaning raw <code>0 = Fixed Key ON</code> and raw <code>1 = Key Track ON (Fixed OFF)</code>.</p>
+        </div>
+        <div class="callout quirk">
+          <div class="callout-title"><span class="callout-tag">Bit Offset Gotcha</span> s42..s45 Auto-Bend Switch Is Bit 1 (<code>0x02</code>), Not Bit 0</div>
+          <p>The XD-5 omits K4's <code>PRS→FRQ</code> flag at bit 0 of <code>s42..s45</code>, leaving bit 0 unused and keeping <code>A.Bend Sw</code> at <strong>bit 1</strong> (<code>000000v0</code>) and <code>Vel Curve</code> at <strong>bits 4..2</strong> (<code>000vvv00</code>).</p>
+        </div>
+        <div class="callout errata">
+          <div class="callout-title"><span class="callout-tag">Verified Hardware Erratum (Manual p. 9)</span> Kit 5-Byte Key Record Wire Order Differs From Manual</div>
+          <p>Page 9 (<em>6. KIT DATA LIST</em>) prints each 5-byte key block in parameter-number order (<code>Single, Pitch, Tune, Level, Submix</code>), <strong>which is wrong on real XD-5 hardware</strong>. Captured 462-byte <code>20H</code> Kit dumps (e.g. factory <code>UNIVERSKIT</code>, Key <code>C2</code> = <code>22 05 50 38 32</code>) prove the actual wire order is: <code>+0 Single (0..63)</code>, <code>+1 Submix (0..7)</code>, <code>+2 Level (0..100)</code>, <code>+3 Pitch Note (0..115)</code>, <code>+4 Tune (0..100)</code>. Live <code>10H</code> Parameter Send numbers still follow the manual (<code>P57=Single, P58=Pitch, P59=Tune, P60=Level, P61=Submix</code>).</p>
+        </div>
+        <div class="callout errata">
+          <div class="callout-title"><span class="callout-tag">Verified Hardware Errata (Pages 5, 8 &amp; 9)</span> 22H Offset Typo, Output Patch P62 Hex &amp; I1–I6 Off-by-One</div>
+          <p>Three printed manual errors confirmed on real XD-5 hardware: (1) Section 3-5 (p.5) mistakenly prints <code>D-16 s127..s130</code> (copy-paste from K4's 131-byte Single), whereas Section 4-10 (p.7) correctly shows <code>D-16 s91..s94</code>. (2) Section 4-14 (p.8) prints Output Parameter Send <code>sub1</code> as binary <code>00111101</code> / <code>3DH</code> (61), while live testing confirms <strong><code>3EH</code> (62)</strong> is the real hardware byte. (3) Section 7 (p.9) miscounts <code>L7..C..R7</code> as <code>0..15</code> and shifts <code>I1..I6</code> to <code>16..21</code>; live XD-5 LCD verification confirms <strong><code>0..14 = L7..Center(7)..R7</code></strong> and <strong><code>15..20 = I1..I6</code></strong> (<code>21</code> clamps to <code>I6</code>).</p>
+        </div>
+      </section>
+
+      <section class="spec-section" id="sec-8">
+        <h2><span class="sec-num">8.</span> Known-Good Test Vectors &amp; Neutral Init Defaults</h2>
+        <h3>Example Wire Frames (MIDI Channel 1)</h3>
+        <pre class="wire"><span class="cm">Request Internal Single A-1 (00H, 9 bytes):</span>
+F0 40 00 00 00 06 00 00 F7
+
+<span class="cm">Live-edit DCF 1 Cutoff (P35, ss=0) to 75 (10H, 10 bytes):</span>
+F0 40 00 10 00 06 23 00 4B F7
+
+<span class="cm">Live-edit Source 2 Wave (P21, ss=1) to #200 B CLANK SN (val=199 -> sub2=03H, data=47H):</span>
+F0 40 00 10 00 06 15 03 47 F7
+
+<span class="cm">Init Kick — Complete 104-byte 20H Dump to D-16 Scratch (sub2=3FH, s94=0B):</span>
+F0 40 00 20 00 06 00 3F 49 6E 69 74 20 4B 69 63
+6B 20 5F 00 00 00 0C 0E 40 32 00 00 00 00 00 00
+00 00 2A 29 2A 2A 58 58 58 58 3C 3C 3C 3C 32 32
+32 32 02 02 00 00 64 4A 00 00 00 00 00 00 36 40
+34 34 00 00 00 00 24 2C 26 26 46 46 46 46 32 32
+32 32 5C 60 00 00 32 32 32 32 32 32 00 00 2D 2D
+32 32 28 28 32 32 0B F7</pre>
+        <h3>Key Neutral Init Defaults (<code>Init Kick</code>)</h3>
+        <p><code>volume = 95</code>, <code>sourcemode = 0</code> (One), <code>polymode = 0</code> (Poly 1), <code>s14 = 0x0C</code> (S1 &amp; S2 Active, S3 &amp; S4 Muted), <code>s1wave = 42</code> (<code>043 DRY KICK</code>), <code>s2wave = 41</code> (<code>042 SUB WOOFER</code>), <code>s1level = 100</code>, <code>s2level = 74</code>, <code>s1/s2 sustain = 0</code>, <code>abtime = 14</code>, <code>abdepth = 64</code> (+14), <code>s1/s2 abendsw = 1</code>, <code>f1cutoff = 92</code>, <code>f2cutoff = 96</code>, all bipolar modulation depths = <code>50</code> (0).</p>
+      </section>
+
+      <footer class="spec-footer">
+        <span>WebMidiEditors &mdash; Standardized MIDI Implementation &amp; Field Guide</span>
+        <span>Print-friendly (Cmd/Ctrl+P) &middot; Zero JS &middot; Static HTML</span>
+      </footer>
+    </div>
+  </article>
+</body>
+</html>
+

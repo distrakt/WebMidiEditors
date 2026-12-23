@@ -20,7 +20,7 @@ import { createParamControls } from './param-controls.js';
 import { createArchiveBrowser } from './archive-browser.js';
 import { createGroupFileIO } from './group-file-io.js';
 import { createGroupSidebar, suggestGroupFilename } from './group-sidebar.js';
-import { mountEditorChrome } from './editor-chrome.js';
+import { mountEditorChrome, mountMultiModeChrome } from './editor-chrome.js';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -34,10 +34,17 @@ function optById(id) {
   }
 }
 
-export function createEditorEngine(driver) {
-  if (driver.chrome) {
+export function createEditorEngine(driver, hostCtx = null) {
+  if (driver.chrome && !hostCtx?.skipChromeMount) {
     mountEditorChrome(driver);
   }
+  const idPrefix = hostCtx?.idPrefix || '';
+  const pid = (name) => (idPrefix ? `${idPrefix}-${name}` : name);
+  const byId = (name) => document.getElementById(pid(name));
+  const optPaneById = (name) => optById(pid(name));
+  const isActive = hostCtx?.isActive || (() => true);
+  const isSharedHost = Boolean(hostCtx?.sharedMidiHost);
+
   const {
     meta,
     bankStore,
@@ -77,6 +84,7 @@ export function createEditorEngine(driver) {
     followKnobs: true,
     sidebarOpen: true,
     alsoStoreToSynth: true,
+    setupGuideDismissed: false,
 
     pendingFetchTimer: null,
     bankFetchResolver: null,
@@ -111,7 +119,7 @@ export function createEditorEngine(driver) {
   let followLedTimer = null;
 
   // ==================== DOM REFERENCES ====================
-  const nameInputId = meta.nameInputId || 'patch-name-input';
+  const nameInputId = meta.nameInputId || pid('patch-name-input');
   const el = {
     midiKbdIn: document.getElementById('midi-kbd-in'),
     midiIn: document.getElementById('midi-in'),
@@ -124,111 +132,112 @@ export function createEditorEngine(driver) {
     midiStatus: document.getElementById('midi-status'),
     midiBanner: document.getElementById('midi-banner'),
 
-    btnToggleSidebar: document.getElementById('btn-toggle-sidebar'),
-    workspaceLayout: document.getElementById('workspace-layout'),
-    ledPresetNum: document.getElementById('led-preset-num'),
-    ledPresetType: document.getElementById('led-preset-type'),
-    originLabel: document.getElementById('origin-label'),
-    originDirty: document.getElementById('origin-dirty'),
+    btnToggleSidebar: byId('btn-toggle-sidebar'),
+    workspaceLayout: byId('workspace-layout'),
+    ledPresetNum: byId('led-preset-num'),
+    ledPresetType: byId('led-preset-type'),
+    originLabel: byId('origin-label'),
+    originDirty: byId('origin-dirty'),
     patchNameInput: document.getElementById(nameInputId),
-    btnFetchFrom: document.getElementById('btn-fetch-from'),
-    btnResend: document.getElementById('btn-resend'),
-    btnStoreOrigin: document.getElementById('btn-store-origin'),
-    storeOriginLabel: document.getElementById('store-origin-label'),
-    btnStoreTo: document.getElementById('btn-store-to'),
+    btnFetchFrom: byId('btn-fetch-from'),
+    btnResend: byId('btn-resend'),
+    btnStoreOrigin: byId('btn-store-origin'),
+    storeOriginLabel: byId('store-origin-label'),
+    btnStoreTo: byId('btn-store-to'),
 
-    btnCompareScratch: document.getElementById('btn-compare-scratch'),
-    btnRevertScratch: document.getElementById('btn-revert-scratch'),
-    synthGrid: optById('synth-grid') || document.querySelector('.synth-grid'),
-    deepDrawer: optById('deep-drawer'),
-    btnTestNote: document.getElementById('btn-test-note'),
-    chkKbdPlay: document.getElementById('chk-kbd-play'),
+    btnCompareScratch: byId('btn-compare-scratch'),
+    btnRevertScratch: byId('btn-revert-scratch'),
+    synthGrid: optPaneById('synth-grid') || document.querySelector('.synth-grid'),
+    deepDrawer: optPaneById('deep-drawer'),
+    btnTestNote: byId('btn-test-note'),
+    chkKbdPlay: byId('chk-kbd-play'),
     kbdToggleLabel:
-      document.querySelector('label[for="chk-kbd-play"]') ||
-      document.querySelector('.kbd-toggle[for="chk-kbd-play"]') ||
+      document.querySelector(`label[for="${pid('chk-kbd-play')}"]`) ||
+      document.querySelector(`.kbd-toggle[for="${pid('chk-kbd-play')}"]`) ||
       document.querySelector('.kbd-toggle'),
-    kbdOctLabel: document.getElementById('kbd-oct-label'),
-    btnOctDown: document.getElementById('btn-oct-down'),
-    btnOctUp: document.getElementById('btn-oct-up'),
-    chkFollowKnobs: supportsFollowKnobs ? document.getElementById('chk-follow-knobs') : null,
-    followKnobsLabel: supportsFollowKnobs ? document.getElementById('follow-knobs-label') : null,
-    btnRandomize: document.getElementById('btn-randomize'),
-    btnImportSyx: document.getElementById('btn-import-syx'),
-    btnExportSyx: document.getElementById('btn-export-syx'),
-    fileImportSyx: document.getElementById('file-import-syx'),
-    actionStatus: document.getElementById('action-status'),
+    kbdOctLabel: byId('kbd-oct-label'),
+    btnOctDown: byId('btn-oct-down'),
+    btnOctUp: byId('btn-oct-up'),
+    chkFollowKnobs: supportsFollowKnobs ? byId('chk-follow-knobs') : null,
+    followKnobsLabel: supportsFollowKnobs ? byId('follow-knobs-label') : null,
+    btnRandomize: byId('btn-randomize'),
+    btnImportSyx: byId('btn-import-syx'),
+    btnExportSyx: byId('btn-export-syx'),
+    fileImportSyx: byId('file-import-syx'),
+    actionStatus: byId('action-status'),
 
     // Sidebar
-    bankSidebar: document.getElementById('bank-sidebar'),
-    bankEyebrow: optById('bank-eyebrow'),
-    bankSlotCount: document.getElementById('bank-slot-count'),
-    bankDocDot: document.getElementById('bank-doc-dot'),
-    bankNameInput: document.getElementById('bank-name-input'),
-    ramGroupSelect: supportsRanges ? document.getElementById('ram-group-select') : null,
-    btnSendBank: document.getElementById('btn-send-bank'),
-    btnFetchBank: document.getElementById('btn-fetch-bank'),
-    bankSynthStrip: document.getElementById('bank-synth-strip'),
-    bankSynthStripText: document.getElementById('bank-synth-strip-text'),
-    bankProgressBar: document.getElementById('bank-progress-bar'),
-    bankProgressText: document.getElementById('bank-progress-text'),
-    bankSlotList: document.getElementById('bank-slot-list'),
-    btnClearSlot: document.getElementById('btn-clear-slot'),
-    btnBankNew: document.getElementById('btn-bank-new'),
-    btnBankOpen: document.getElementById('btn-bank-open'),
-    btnBankSave: document.getElementById('btn-bank-save'),
-    btnBankSaveAs: document.getElementById('btn-bank-save-as'),
-    btnBankExportSyx: document.getElementById('btn-bank-export-syx'),
-    btnOpenBrowser: document.getElementById('btn-open-browser'),
-    fileOpenBank: document.getElementById('file-open-bank'),
+    bankSidebar: byId('bank-sidebar'),
+    bankEyebrow: optPaneById('bank-eyebrow'),
+    bankSlotCount: byId('bank-slot-count'),
+    bankDocDot: byId('bank-doc-dot'),
+    bankNameInput: byId('bank-name-input'),
+    ramGroupSelect: supportsRanges ? byId('ram-group-select') : null,
+    btnSendBank: byId('btn-send-bank'),
+    btnFetchBank: byId('btn-fetch-bank'),
+    bankSynthStrip: byId('bank-synth-strip'),
+    bankSynthStripText: byId('bank-synth-strip-text'),
+    bankProgressBar: byId('bank-progress-bar'),
+    bankProgressText: byId('bank-progress-text'),
+    bankSlotList: byId('bank-slot-list'),
+    btnClearSlot: byId('btn-clear-slot'),
+    btnBankNew: byId('btn-bank-new'),
+    btnBankOpen: byId('btn-bank-open'),
+    btnBankSave: byId('btn-bank-save'),
+    btnBankSaveAs: byId('btn-bank-save-as'),
+    btnBankExportSyx: byId('btn-bank-export-syx'),
+    btnOpenBrowser: byId('btn-open-browser'),
+    fileOpenBank: byId('file-open-bank'),
 
     // SysEx Inspector & MIDI Monitor
-    sysexByteCount: optById('sysex-byte-count'),
-    sysexChecksum: optById('sysex-checksum'),
-    sysexSlotLabel: optById('sysex-slot-label'),
-    sysexHexPreview: document.getElementById('sysex-hex-preview'),
-    btnCopySysex: document.getElementById('btn-copy-sysex'),
-    btnClearLog: document.getElementById('btn-clear-log'),
-    midiLog: document.getElementById('midi-log'),
+    sysexByteCount: optPaneById('sysex-byte-count'),
+    sysexChecksum: optPaneById('sysex-checksum'),
+    sysexSlotLabel: optPaneById('sysex-slot-label'),
+    sysexHexPreview: byId('sysex-hex-preview'),
+    btnCopySysex: byId('btn-copy-sysex'),
+    btnClearLog: byId('btn-clear-log'),
+    midiLog: byId('midi-log'),
 
     // Store / Store Group / Fetch / Unsaved dialogs
-    storeDialog: document.getElementById('store-dialog'),
-    storeForm: document.getElementById('store-form'),
-    storeNameInput: document.getElementById('store-name-input'),
-    storeAlsoSynth: document.getElementById('store-also-synth'),
-    btnStoreCancel: document.getElementById('btn-store-cancel'),
-    btnStoreSubmit: document.getElementById('btn-store-submit'),
+    storeDialog: byId('store-dialog'),
+    storeForm: byId('store-form'),
+    storeNameInput: byId('store-name-input'),
+    storeAlsoSynth: byId('store-also-synth'),
+    btnStoreCancel: byId('btn-store-cancel'),
+    btnStoreSubmit: byId('btn-store-submit'),
 
-    storeGroupDialog: supportsStoreToRange ? document.getElementById('store-group-dialog') : null,
-    storeGroupForm: supportsStoreToRange ? document.getElementById('store-group-form') : null,
-    storeGroupRangeSelect: supportsStoreToRange
-      ? document.getElementById('store-group-range-select')
-      : null,
-    btnStoreGroupCancel: supportsStoreToRange
-      ? document.getElementById('btn-store-group-cancel')
-      : null,
+    storeGroupDialog: supportsStoreToRange ? byId('store-group-dialog') : null,
+    storeGroupForm: supportsStoreToRange ? byId('store-group-form') : null,
+    storeGroupRangeSelect: supportsStoreToRange ? byId('store-group-range-select') : null,
+    btnStoreGroupCancel: supportsStoreToRange ? byId('btn-store-group-cancel') : null,
 
-    fetchDialog: document.getElementById('fetch-dialog'),
-    btnFetchClose: document.getElementById('btn-fetch-close'),
-    btnFetchSelectOnly: document.getElementById('btn-fetch-select-only'),
-    btnFetchEditBuf: midiApi.requestEditBufferFetch
-      ? document.getElementById('btn-fetch-editbuf')
-      : null,
-    btnFetchConfirm: document.getElementById('btn-fetch-confirm'),
+    fetchDialog: byId('fetch-dialog'),
+    btnFetchClose: byId('btn-fetch-close'),
+    btnFetchSelectOnly: byId('btn-fetch-select-only'),
+    btnFetchEditBuf: midiApi.requestEditBufferFetch ? byId('btn-fetch-editbuf') : null,
+    btnFetchConfirm: byId('btn-fetch-confirm'),
 
-    unsavedDialog: document.getElementById('unsaved-dialog'),
+    unsavedDialog: byId('unsaved-dialog'),
+
+    // Synth Setup checklist dialog (optional)
+    setupGuideDialog: optById('setup-guide-dialog'),
+    chkSetupDontShow: optById('chk-setup-dont-show'),
+    btnSetupClose: optById('btn-setup-close'),
+    btnOpenSetupGuide: optById('btn-open-setup-guide'),
 
     // Pull from File dialog
-    bankBrowserDialog: document.getElementById('bank-browser-dialog'),
-    btnCloseBrowser: document.getElementById('btn-close-browser'),
-    browserDestSlot: document.getElementById('browser-dest-slot'),
-    btnBrowserOpenFile: document.getElementById('btn-browser-open-file'),
-    fileBrowserRef: document.getElementById('file-browser-ref'),
-    browserBankList: document.getElementById('browser-bank-list'),
-    browserSelectedTitle: document.getElementById('browser-selected-title'),
-    browserSelectedMeta: document.getElementById('browser-selected-meta'),
-    btnBrowserLoadWhole: document.getElementById('btn-browser-load-whole'),
-    browserPatchList: document.getElementById('browser-patch-list'),
+    bankBrowserDialog: byId('bank-browser-dialog'),
+    btnCloseBrowser: byId('btn-close-browser'),
+    browserDestSlot: byId('browser-dest-slot'),
+    btnBrowserOpenFile: byId('btn-browser-open-file'),
+    fileBrowserRef: byId('file-browser-ref'),
+    browserBankList: byId('browser-bank-list'),
+    browserSelectedTitle: byId('browser-selected-title'),
+    browserSelectedMeta: byId('browser-selected-meta'),
+    btnBrowserLoadWhole: byId('btn-browser-load-whole'),
+    browserPatchList: byId('browser-patch-list'),
   };
+  const paneRoot = el.workspaceLayout?.parentElement || document;
 
   // Resolve envelope SVG elements once
   const envSpecs = envelopes.map((spec) => ({
@@ -271,6 +280,7 @@ export function createEditorEngine(driver) {
         kbdBaseNote: state.kbdBaseNote,
         sidebarOpen: state.sidebarOpen,
         alsoStoreToSynth: state.alsoStoreToSynth,
+        setupGuideDismissed: state.setupGuideDismissed,
       };
       if (supportsFollowKnobs) data.followKnobs = state.followKnobs;
       localStorage.setItem(meta.prefsStorageKey, JSON.stringify(data));
@@ -311,13 +321,22 @@ export function createEditorEngine(driver) {
   }
 
   function syncHeldMidiLeds() {
+    if (hostCtx?.syncHeldMidiLeds) {
+      hostCtx.syncHeldMidiLeds();
+      return;
+    }
     const extHeld = kbdHeldNotes.size > 0 || kbdSustainChannel !== null;
-    const anyOutHeld = extHeld || Boolean(kbdController?.hasActiveNotes?.());
+    const anyOutHeld =
+      extHeld || Boolean(kbdController?.hasActiveNotes?.()) || Boolean(uiApi.hasActiveNotes?.());
     el.ledMidiKbd?.classList.toggle('held', extHeld);
     el.ledMidiOut?.classList.toggle('held', anyOutHeld);
   }
 
   function blinkMidiLed(which, style = 'active') {
+    if (hostCtx?.blinkMidiLed) {
+      hostCtx.blinkMidiLed(which, style);
+      return;
+    }
     const led =
       which === 'kbd' ? el.ledMidiKbd :
       which === 'in' ? el.ledMidiIn :
@@ -558,15 +577,33 @@ export function createEditorEngine(driver) {
     }, 180);
   }
 
+  function openSetupGuide() {
+    if (!el.setupGuideDialog || el.setupGuideDialog.open) return;
+    if (el.chkSetupDontShow) el.chkSetupDontShow.checked = Boolean(state.setupGuideDismissed);
+    el.setupGuideDialog.showModal();
+  }
+
+  function closeSetupGuide() {
+    if (!el.setupGuideDialog) return;
+    if (el.chkSetupDontShow) {
+      const next = Boolean(el.chkSetupDontShow.checked);
+      if (next !== state.setupGuideDismissed) {
+        state.setupGuideDismissed = next;
+        savePrefs();
+      }
+    }
+    if (el.setupGuideDialog.open) el.setupGuideDialog.close();
+  }
+
   function openDeepDiveTab(tabId, { scroll = true } = {}) {
     if (el.deepDrawer) el.deepDrawer.open = true;
-    document.querySelectorAll('.deep-tab').forEach((btn) => {
+    (paneRoot.querySelectorAll ? paneRoot : document).querySelectorAll('.deep-tab').forEach((btn) => {
       const ds = btn.dataset?.tab;
       const on = ds === tabId || `tab-${ds}` === tabId;
       btn.classList.toggle('active', on);
       btn.setAttribute('aria-selected', on ? 'true' : 'false');
     });
-    document.querySelectorAll('.deep-panel').forEach((panel) => {
+    (paneRoot.querySelectorAll ? paneRoot : document).querySelectorAll('.deep-panel').forEach((panel) => {
       const on = panel.id === tabId || panel.id === `tab-${tabId}`;
       panel.classList.toggle('active', on);
     });
@@ -574,7 +611,9 @@ export function createEditorEngine(driver) {
   }
 
   // ==================== WEB MIDI HOST ====================
-  const midiHost = createWebMidiHost({
+  const midiHost = isSharedHost
+    ? hostCtx.sharedMidiHost
+    : createWebMidiHost({
     synthName: meta.hostSynthName || meta.synthName,
     readyLogMessage: meta.readyLogMessage || undefined,
     portNameMatch: meta.portNameMatch || undefined,
@@ -623,6 +662,14 @@ export function createEditorEngine(driver) {
           );
         }
       }
+      if (info.outChanged && info.midiOut) {
+        if (driver.chrome?.setupGuide?.logHint) {
+          logMidi('info', driver.chrome.setupGuide.logHint);
+        }
+        if (el.setupGuideDialog && !state.setupGuideDismissed && !el.setupGuideDialog.open) {
+          openSetupGuide();
+        }
+      }
       midiApi.onConnectionChange?.(ctx, info);
     },
     logMidi,
@@ -658,11 +705,13 @@ export function createEditorEngine(driver) {
     setEnabled: (v) => {
       state.kbdPlay = v;
       savePrefs();
+      hostCtx?.onKbdPrefChange?.({ kbdPlay: state.kbdPlay, kbdBaseNote: state.kbdBaseNote });
     },
     getBaseNote: () => state.kbdBaseNote,
     setBaseNote: (n) => {
       state.kbdBaseNote = n;
       savePrefs();
+      hostCtx?.onKbdPrefChange?.({ kbdPlay: state.kbdPlay, kbdBaseNote: state.kbdBaseNote });
     },
     getChannel: () => state.channel,
     hasMidiOut: () => Boolean(state.midiOut),
@@ -670,12 +719,15 @@ export function createEditorEngine(driver) {
     sendRawMidi,
     setStatus: setActionStatus,
     onActiveChange: syncHeldMidiLeds,
+    onNotePlayed: (note, vel) => uiApi.onNotePlayed?.(ctx, note, vel),
+    isActive,
     isBlockingModalOpen: () => {
       const extras = uiApi.extraBlockingModals?.(el) || [];
       return Boolean(
         el.storeDialog.open ||
           el.storeGroupDialog?.open ||
           el.unsavedDialog.open ||
+          el.setupGuideDialog?.open ||
           extras.some((d) => d?.open)
       );
     },
@@ -1597,6 +1649,7 @@ export function createEditorEngine(driver) {
         'ok'
       );
     },
+    isActive,
     setActionStatus,
   });
 
@@ -1732,11 +1785,20 @@ export function createEditorEngine(driver) {
     paramControls,
     kbdController,
     midiHost,
+    idPrefix,
+    byId,
+    isActive,
+    switchMode: (modeId, payload) => hostCtx?.switchMode?.(modeId, payload),
+    getModeEngine: (modeId) => hostCtx?.getModeEngine?.(modeId),
 
     displayedPatch,
     markScratchChanged,
     syncDirtyAndPersist,
     loadIntoScratch,
+    selectGroupSlot,
+    storeScratchToAddress,
+    guardUnsavedChanges,
+    guardUnsavedGroup,
     refreshAllControls,
     refreshEnvelopes: updateAllEnvelopePreviews,
     refreshSysExPreview,
@@ -1752,6 +1814,7 @@ export function createEditorEngine(driver) {
 
     ensureMidiOut,
     sendRawMidi,
+    syncHeldMidiLeds,
     scheduleLiveEdit,
     clearEditThrottle,
     sendScratchLive,
@@ -1808,11 +1871,13 @@ export function createEditorEngine(driver) {
 
   // ==================== STATIC SELECTS & EVENT WIRING ====================
   function populateStaticSelects() {
-    for (let ch = 1; ch <= 16; ch++) {
-      const opt = document.createElement('option');
-      opt.value = String(ch);
-      opt.textContent = ch === defaultChannel ? `${ch} (def)` : String(ch);
-      el.midiChannel.appendChild(opt);
+    if (!isSharedHost) {
+      for (let ch = 1; ch <= 16; ch++) {
+        const opt = document.createElement('option');
+        opt.value = String(ch);
+        opt.textContent = ch === defaultChannel ? `${ch} (def)` : String(ch);
+        el.midiChannel.appendChild(opt);
+      }
     }
 
     if (supportsRanges && addressing.ranges) {
@@ -1836,33 +1901,37 @@ export function createEditorEngine(driver) {
   }
 
   function bindEvents() {
-    midiHost.bind();
+    if (!isSharedHost) {
+      midiHost.bind();
+    }
     kbdController.bind();
 
-    window.addEventListener('focus', () => {
-      windowFocused = true;
-    });
-    window.addEventListener('blur', () => {
-      windowFocused = false;
-      releaseKbdNotes(false);
-    });
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) {
+    if (!isSharedHost) {
+      window.addEventListener('focus', () => {
+        windowFocused = true;
+      });
+      window.addEventListener('blur', () => {
         windowFocused = false;
         releaseKbdNotes(false);
-      } else if (typeof document.hasFocus !== 'function' || document.hasFocus()) {
-        windowFocused = true;
-      }
-    });
+      });
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          windowFocused = false;
+          releaseKbdNotes(false);
+        } else if (typeof document.hasFocus !== 'function' || document.hasFocus()) {
+          windowFocused = true;
+        }
+      });
 
-    el.midiChannel.addEventListener('change', () => {
-      kbdController.releaseAll(false);
-      releaseKbdNotes(false);
-      state.channel = Number(el.midiChannel.value) || defaultChannel;
-      el.midiChannel.blur();
-      savePrefs();
-      setActionStatus(`MIDI Channel set to ${state.channel}`);
-    });
+      el.midiChannel.addEventListener('change', () => {
+        kbdController.releaseAll(false);
+        releaseKbdNotes(false);
+        state.channel = Number(el.midiChannel.value) || defaultChannel;
+        el.midiChannel.blur();
+        savePrefs();
+        setActionStatus(`MIDI Channel set to ${state.channel}`);
+      });
+    }
 
     if (supportsFollowKnobs && el.chkFollowKnobs) {
       el.chkFollowKnobs.addEventListener('change', () => {
@@ -1960,6 +2029,21 @@ export function createEditorEngine(driver) {
 
     dialogsApi.bindDialogEvents?.(ctx, el);
 
+    if (!isSharedHost) {
+      if (el.btnOpenSetupGuide && el.setupGuideDialog) {
+        el.btnOpenSetupGuide.addEventListener('click', () => openSetupGuide());
+      }
+      if (el.btnSetupClose && el.setupGuideDialog) {
+        el.btnSetupClose.addEventListener('click', () => closeSetupGuide());
+      }
+      if (el.setupGuideDialog) {
+        el.setupGuideDialog.addEventListener('cancel', (e) => {
+          e.preventDefault();
+          closeSetupGuide();
+        });
+      }
+    }
+
     // Compare & Revert
     el.btnCompareScratch.addEventListener('click', toggleCompareOriginal);
 
@@ -1983,7 +2067,7 @@ export function createEditorEngine(driver) {
     }
 
     // Deep Dive Tabs & height reservation (prevent vertical lurch on collapse)
-    document.querySelectorAll('.deep-tab').forEach((tabBtn) => {
+    (paneRoot.querySelectorAll ? paneRoot : document).querySelectorAll('.deep-tab').forEach((tabBtn) => {
       tabBtn.addEventListener('click', () => openDeepDiveTab(tabBtn.dataset.tab, { scroll: false }));
     });
     if (el.deepDrawer) {
@@ -2168,8 +2252,11 @@ export function createEditorEngine(driver) {
     }
     if (typeof prefs.sidebarOpen === 'boolean') state.sidebarOpen = prefs.sidebarOpen;
     if (typeof prefs.alsoStoreToSynth === 'boolean') state.alsoStoreToSynth = prefs.alsoStoreToSynth;
+    if (typeof prefs.setupGuideDismissed === 'boolean') state.setupGuideDismissed = prefs.setupGuideDismissed;
 
-    el.midiChannel.value = String(state.channel);
+    if (!isSharedHost) {
+      el.midiChannel.value = String(state.channel);
+    }
     el.chkKbdPlay.checked = state.kbdPlay;
     if (supportsFollowKnobs && el.chkFollowKnobs) {
       el.chkFollowKnobs.checked = state.followKnobs;
@@ -2209,10 +2296,574 @@ export function createEditorEngine(driver) {
     renderBankSidebar();
     bindEvents();
     kbdController.updateDisplay();
-    midiHost.init();
+    if (!isSharedHost) {
+      midiHost.init();
+    }
     await groupFileIO.restoreHandle();
     renderBankSidebar();
   }
 
-  return { boot, ctx, state };
+  return {
+    boot,
+    ctx,
+    state,
+    driver,
+    onSharedConnectionChange: (info) => {
+      state.midiAccess = info.midiAccess;
+      state.kbdIn = info.kbdIn;
+      state.midiIn = info.midiIn;
+      state.midiOut = info.midiOut;
+      if (info.outChanged) {
+        clearEditThrottle();
+      }
+      midiApi.onConnectionChange?.(ctx, info);
+    },
+    onSharedChannelChange: (ch) => {
+      kbdController.releaseAll(false);
+      state.channel = ch;
+    },
+    onSharedMidiMessage: (event) => midiApi.onMidiMessage(ctx, event),
+    onExternalNotePlayed: (note, vel) => uiApi.onNotePlayed?.(ctx, note, vel),
+    syncKbdPrefs: ({ kbdPlay, kbdBaseNote }) => {
+      if (typeof kbdPlay === 'boolean') {
+        state.kbdPlay = kbdPlay;
+        if (el.chkKbdPlay) el.chkKbdPlay.checked = kbdPlay;
+      }
+      if (typeof kbdBaseNote === 'number') {
+        state.kbdBaseNote = kbdBaseNote;
+      }
+      kbdController.updateDisplay();
+    },
+    releaseActiveNotes: () => kbdController.releaseAll(false),
+    hasActiveKbdNotes: () =>
+      Boolean(kbdController.hasActiveNotes?.()) || Boolean(uiApi.hasActiveNotes?.()),
+  };
+}
+
+/**
+ * Multi-Mode Rack Editor Shell (N >= 2 sibling megadivs under one shared Top Bar & MIDI Host).
+ * Single-mode synths use createEditorEngine(driver) directly (the N = 1 case).
+ */
+export function createMultiModeEditor({ shared, modes, initialModeId = null }) {
+  const initialIndex = Math.max(
+    0,
+    initialModeId ? modes.findIndex((m) => m.id === initialModeId) : 0
+  );
+  const normalizedModes = modes.map((m, i) => ({
+    ...m,
+    idPrefix: m.idPrefix !== undefined ? m.idPrefix : i === 0 ? '' : m.id,
+  }));
+
+  mountMultiModeChrome({ shared, modes: normalizedModes, activeModeIndex: initialIndex });
+
+  const GLOBAL_KBD_PORT_STORAGE_KEY = 'webmidi-editors-kbd-in-v1';
+  const KBD_PERF_CCS = new Set([1, 2, 4, 7, 10, 11, 64, 66, 67, 120, 121, 123]);
+  const sharedMeta = shared.meta;
+  const defaultChannel = sharedMeta.defaultChannel ?? 1;
+
+  const topEl = {
+    midiKbdIn: document.getElementById('midi-kbd-in'),
+    midiIn: document.getElementById('midi-in'),
+    midiOut: document.getElementById('midi-out'),
+    ledMidiKbd: optById('led-midi-kbd'),
+    ledMidiIn: optById('led-midi-in'),
+    ledMidiOut: optById('led-midi-out'),
+    midiChannel: document.getElementById('midi-channel'),
+    btnRefreshMidi: document.getElementById('btn-refresh-midi'),
+    midiStatus: document.getElementById('midi-status'),
+    midiBanner: document.getElementById('midi-banner'),
+    modeSwitch: optById('mode-switch'),
+    modeStage: optById('mode-stage'),
+    modeFlipper: optById('mode-flipper'),
+    setupGuideDialog: optById('setup-guide-dialog'),
+    chkSetupDontShow: optById('chk-setup-dont-show'),
+    btnSetupClose: optById('btn-setup-close'),
+    btnOpenSetupGuide: optById('btn-open-setup-guide'),
+  };
+
+  let activeModeId = normalizedModes[initialIndex].id;
+  let flipTimer = null;
+  let flipping = false;
+  let channel = defaultChannel;
+  let midiIn = null;
+  let midiOut = null;
+  let setupGuideDismissed = false;
+  const kbdHeldNotes = new Map();
+  let kbdSustainChannel = null;
+  let windowFocused =
+    !document.hidden && (typeof document.hasFocus === 'function' ? document.hasFocus() : true);
+  const midiLedTimers = { kbd: null, in: null, out: null };
+  const enginesById = new Map();
+  const faceById = new Map();
+
+  function getActiveEngine() {
+    return enginesById.get(activeModeId);
+  }
+
+  function loadSharedPrefs() {
+    try {
+      return JSON.parse(localStorage.getItem(sharedMeta.prefsStorageKey) || '{}') || {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveSharedPrefs(patch = {}) {
+    try {
+      const prev = loadSharedPrefs();
+      const next = {
+        ...prev,
+        midiInName: midiIn?.name ?? prev.midiInName ?? '',
+        midiOutName: midiOut?.name ?? prev.midiOutName ?? '',
+        channel,
+        setupGuideDismissed,
+        ...patch,
+      };
+      localStorage.setItem(sharedMeta.prefsStorageKey, JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function loadGlobalKbdPortName() {
+    try {
+      return localStorage.getItem(GLOBAL_KBD_PORT_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function saveGlobalKbdPortName(name) {
+    try {
+      localStorage.setItem(GLOBAL_KBD_PORT_STORAGE_KEY, name || '');
+    } catch {
+      // Ignore
+    }
+  }
+
+  function syncHeldMidiLeds() {
+    const extHeld = kbdHeldNotes.size > 0 || kbdSustainChannel !== null;
+    let qwertyHeld = false;
+    for (const eng of enginesById.values()) {
+      if (eng.hasActiveKbdNotes()) {
+        qwertyHeld = true;
+        break;
+      }
+    }
+    topEl.ledMidiKbd?.classList.toggle('held', extHeld);
+    topEl.ledMidiOut?.classList.toggle('held', extHeld || qwertyHeld);
+  }
+
+  function blinkMidiLed(which, style = 'active') {
+    const led =
+      which === 'kbd' ? topEl.ledMidiKbd :
+      which === 'in' ? topEl.ledMidiIn :
+      which === 'out' ? topEl.ledMidiOut : null;
+    if (!led) return;
+    if (style === 'ignored') {
+      if (!led.classList.contains('active')) led.classList.add('ignored');
+    } else {
+      led.classList.remove('ignored');
+      led.classList.add('active');
+    }
+    if (midiLedTimers[which]) clearTimeout(midiLedTimers[which]);
+    midiLedTimers[which] = setTimeout(() => {
+      midiLedTimers[which] = null;
+      led.classList.remove('active', 'ignored');
+    }, 110);
+  }
+
+  function isWindowFocused() {
+    if (!windowFocused || document.hidden) return false;
+    if (typeof document.hasFocus === 'function') return document.hasFocus();
+    return true;
+  }
+
+  function anyTransferActive() {
+    for (const eng of enginesById.values()) {
+      if (eng.state.bankTransferActive) return true;
+    }
+    return false;
+  }
+
+  function releaseKbdNotes(sendPanicCC = false) {
+    let sentAny = false;
+    if (midiOut && kbdHeldNotes.size > 0) {
+      for (const [note, ch] of kbdHeldNotes) {
+        try {
+          midiOut.send([0x80 | ((ch - 1) & 0x0F), note & 0x7F, 0]);
+          getActiveEngine()?.onExternalNotePlayed(note, 0);
+          sentAny = true;
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    kbdHeldNotes.clear();
+    if (midiOut && kbdSustainChannel !== null) {
+      try {
+        midiOut.send([0xB0 | ((kbdSustainChannel - 1) & 0x0F), 64, 0]);
+        sentAny = true;
+      } catch {
+        // Ignore
+      }
+    }
+    kbdSustainChannel = null;
+    syncHeldMidiLeds();
+    if (sendPanicCC && midiOut) {
+      try {
+        midiOut.send([0xB0 | ((channel - 1) & 0x0F), 123, 0]);
+        sentAny = true;
+      } catch {
+        // Ignore
+      }
+    }
+    if (sentAny) blinkMidiLed('out');
+  }
+
+  function handleKbdMidiMessage(event) {
+    const data = event?.data;
+    if (!data || data.length === 0) return;
+    const status = data[0];
+    if (status >= 0xF0) return;
+    if (!isWindowFocused()) return;
+
+    blinkMidiLed('kbd');
+    const busy = anyTransferActive();
+    const type = status & 0xF0;
+    const outStatus = type | ((channel - 1) & 0x0F);
+    let outBytes = null;
+    let noteEvent = null;
+
+    if (type === 0x80 && data.length >= 3) {
+      const note = data[1] & 0x7F;
+      const ch = kbdHeldNotes.get(note) ?? channel;
+      kbdHeldNotes.delete(note);
+      outBytes = [0x80 | ((ch - 1) & 0x0F), note, data[2] & 0x7F];
+      noteEvent = [note, 0];
+    } else if (type === 0x90 && data.length >= 3) {
+      const note = data[1] & 0x7F;
+      const vel = data[2] & 0x7F;
+      if (vel === 0) {
+        const ch = kbdHeldNotes.get(note) ?? channel;
+        kbdHeldNotes.delete(note);
+        outBytes = [0x90 | ((ch - 1) & 0x0F), note, 0];
+        noteEvent = [note, 0];
+      } else if (!busy) {
+        kbdHeldNotes.set(note, channel);
+        outBytes = [outStatus, note, vel];
+        noteEvent = [note, vel];
+      }
+    } else if (type === 0xA0 && data.length >= 3) {
+      if (!busy) outBytes = [outStatus, data[1] & 0x7F, data[2] & 0x7F];
+    } else if (type === 0xB0 && data.length >= 3) {
+      const cc = data[1] & 0x7F;
+      const val = data[2] & 0x7F;
+      if (KBD_PERF_CCS.has(cc)) {
+        if (cc === 120 || cc === 123) {
+          kbdHeldNotes.clear();
+          kbdSustainChannel = null;
+          outBytes = [outStatus, cc, val];
+        } else if (!busy) {
+          if (cc === 64) kbdSustainChannel = val >= 64 ? channel : null;
+          else if (cc === 121) kbdSustainChannel = null;
+          outBytes = [outStatus, cc, val];
+        }
+      }
+    } else if (type === 0xD0 && data.length >= 2) {
+      if (!busy) outBytes = [outStatus, data[1] & 0x7F];
+    } else if (type === 0xE0 && data.length >= 3) {
+      if (!busy) outBytes = [outStatus, data[1] & 0x7F, data[2] & 0x7F];
+    }
+
+    syncHeldMidiLeds();
+    if (noteEvent) {
+      getActiveEngine()?.onExternalNotePlayed(noteEvent[0], noteEvent[1]);
+    }
+    if (!outBytes || !midiOut) return;
+    try {
+      midiOut.send(outBytes);
+      blinkMidiLed('out');
+    } catch {
+      // Ignore
+    }
+  }
+
+  function openSetupGuide() {
+    if (!topEl.setupGuideDialog || topEl.setupGuideDialog.open) return;
+    if (topEl.chkSetupDontShow) topEl.chkSetupDontShow.checked = Boolean(setupGuideDismissed);
+    topEl.setupGuideDialog.showModal();
+  }
+
+  function closeSetupGuide() {
+    if (!topEl.setupGuideDialog) return;
+    if (topEl.chkSetupDontShow) {
+      const next = Boolean(topEl.chkSetupDontShow.checked);
+      if (next !== setupGuideDismissed) {
+        setupGuideDismissed = next;
+        saveSharedPrefs({ setupGuideDismissed });
+      }
+    }
+    if (topEl.setupGuideDialog.open) topEl.setupGuideDialog.close();
+  }
+
+  const sharedMidiHost = createWebMidiHost({
+    synthName: sharedMeta.hostSynthName || sharedMeta.synthName,
+    readyLogMessage: sharedMeta.readyLogMessage || undefined,
+    portNameMatch: sharedMeta.portNameMatch || undefined,
+    elements: {
+      midiKbdIn: topEl.midiKbdIn,
+      midiIn: topEl.midiIn,
+      midiOut: topEl.midiOut,
+      btnRefreshMidi: topEl.btnRefreshMidi,
+      midiStatus: topEl.midiStatus,
+      midiBanner: topEl.midiBanner,
+    },
+    getSavedPortNames: () => {
+      const p = loadSharedPrefs();
+      return {
+        kbdInName: loadGlobalKbdPortName(),
+        inName: p.midiInName,
+        outName: p.midiOutName,
+      };
+    },
+    onMidiMessage: (event) => {
+      const data = event?.data;
+      const handled = getActiveEngine()?.onSharedMidiMessage(event);
+      if (data?.length && data[0] < 0xF8) {
+        blinkMidiLed('in', handled === false ? 'ignored' : 'active');
+      }
+    },
+    onKbdMessage: handleKbdMidiMessage,
+    onConnectionChange: (info) => {
+      if (info.kbdChanged) releaseKbdNotes(false);
+      midiIn = info.midiIn;
+      midiOut = info.midiOut;
+      if (info.outChanged) {
+        kbdHeldNotes.clear();
+        kbdSustainChannel = null;
+        syncHeldMidiLeds();
+      }
+      if (info.userInitiated) {
+        if (info.kbdChanged) saveGlobalKbdPortName(info.kbdIn?.name ?? '');
+        if (info.inChanged || info.outChanged) saveSharedPrefs();
+        if (info.kbdIn && info.midiIn && info.kbdIn.id === info.midiIn.id) {
+          getActiveEngine()?.ctx.setActionStatus(
+            `Keyboard matches From Synth — disable Local Control on ${sharedMeta.synthName} to avoid double notes`
+          );
+        }
+      }
+      for (const eng of enginesById.values()) {
+        eng.onSharedConnectionChange(info);
+      }
+      if (info.outChanged && info.midiOut) {
+        if (shared.chrome?.setupGuide?.logHint) {
+          getActiveEngine()?.ctx.logMidi('info', shared.chrome.setupGuide.logHint);
+        }
+        if (topEl.setupGuideDialog && !setupGuideDismissed && !topEl.setupGuideDialog.open) {
+          openSetupGuide();
+        }
+      }
+    },
+    logMidi: (type, msg, bytes) => getActiveEngine()?.ctx.logMidi(type, msg, bytes),
+    setActionStatus: (text, tone) => getActiveEngine()?.ctx.setActionStatus(text, tone),
+  });
+
+  function updateModeButtons() {
+    topEl.modeSwitch?.querySelectorAll?.('.mode-switch-btn').forEach((btn) => {
+      const on = btn.dataset?.modeId === activeModeId;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
+  function finishFlip(prevId, nextId) {
+    if (flipTimer) {
+      clearTimeout(flipTimer);
+      flipTimer = null;
+    }
+    flipping = false;
+    topEl.modeStage?.classList.remove('is-flipping');
+    topEl.modeFlipper?.classList.remove('flip-forward', 'flip-reverse', 'flip-animating');
+    for (const [id, face] of faceById) {
+      face.classList.remove('flip-front', 'flip-back');
+      face.classList.toggle('active', id === nextId);
+      face.classList.toggle('inactive', id !== nextId);
+    }
+    if (prevId && prevId !== nextId) {
+      if (document.body?.style) document.body.style.paddingBottom = '';
+    }
+  }
+
+  function switchMode(targetId, payload = null) {
+    if (!enginesById.has(targetId) || targetId === activeModeId) {
+      if (payload && enginesById.has(targetId)) {
+        const eng = enginesById.get(targetId);
+        eng.driver.ui?.onModeEnter?.(eng.ctx, payload);
+      }
+      return false;
+    }
+    if (anyTransferActive()) {
+      getActiveEngine()?.ctx.setActionStatus('Wait for active transfer to finish before switching mode', 'error');
+      return false;
+    }
+
+    const prevId = activeModeId;
+    const prevIdx = normalizedModes.findIndex((m) => m.id === prevId);
+    const nextIdx = normalizedModes.findIndex((m) => m.id === targetId);
+    const prevEng = enginesById.get(prevId);
+    const nextEng = enginesById.get(targetId);
+
+    prevEng?.releaseActiveNotes();
+    releaseKbdNotes(false);
+
+    if (flipping) finishFlip(prevId, activeModeId);
+
+    activeModeId = targetId;
+    updateModeButtons();
+
+    prevEng?.driver.ui?.onModeLeave?.(prevEng.ctx);
+    nextEng?.driver.ui?.onModeEnter?.(nextEng.ctx, payload);
+
+    const prevFace = faceById.get(prevId);
+    const nextFace = faceById.get(targetId);
+    const prefersReduced =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const canAnimate =
+      !prefersReduced &&
+      Boolean(topEl.modeStage && topEl.modeFlipper && prevFace && nextFace) &&
+      typeof window.requestAnimationFrame === 'function' &&
+      typeof getComputedStyle === 'function';
+
+    if (!canAnimate) {
+      finishFlip(prevId, targetId);
+      return true;
+    }
+
+    flipping = true;
+    const forward = nextIdx > prevIdx;
+    topEl.modeStage.classList.add('is-flipping');
+    prevFace.classList.remove('active', 'inactive');
+    nextFace.classList.remove('active', 'inactive');
+    prevFace.classList.add('flip-front');
+    nextFace.classList.add('flip-back');
+    topEl.modeFlipper.classList.remove('flip-forward', 'flip-reverse', 'flip-animating');
+    void topEl.modeFlipper.offsetWidth;
+
+    const onEnd = (e) => {
+      if (e && e.target !== topEl.modeFlipper) return;
+      topEl.modeFlipper.removeEventListener('transitionend', onEnd);
+      finishFlip(prevId, targetId);
+    };
+    topEl.modeFlipper.addEventListener('transitionend', onEnd);
+    topEl.modeFlipper.classList.add('flip-animating', forward ? 'flip-forward' : 'flip-reverse');
+    flipTimer = setTimeout(() => {
+      topEl.modeFlipper.removeEventListener('transitionend', onEnd);
+      finishFlip(prevId, targetId);
+    }, 620);
+
+    return true;
+  }
+
+  for (const m of normalizedModes) {
+    const faceEl = document.getElementById(`mode-face-${m.id}`);
+    if (faceEl) faceById.set(m.id, faceEl);
+    const eng = createEditorEngine(m.driver, {
+      idPrefix: m.idPrefix,
+      skipChromeMount: true,
+      sharedMidiHost,
+      isActive: () => activeModeId === m.id,
+      syncHeldMidiLeds,
+      blinkMidiLed,
+      switchMode,
+      getModeEngine: (id) => enginesById.get(id) || null,
+      onKbdPrefChange: (prefs) => {
+        for (const [id, other] of enginesById) {
+          if (id !== m.id) other.syncKbdPrefs(prefs);
+        }
+      },
+    });
+    enginesById.set(m.id, eng);
+  }
+
+  async function boot() {
+    if (!window.name && sharedMeta.windowName) window.name = sharedMeta.windowName;
+
+    for (let ch = 1; ch <= 16; ch++) {
+      const opt = document.createElement('option');
+      opt.value = String(ch);
+      opt.textContent = ch === defaultChannel ? `${ch} (def)` : String(ch);
+      topEl.midiChannel.appendChild(opt);
+    }
+
+    const prefs = loadSharedPrefs();
+    if (prefs.channel >= 1 && prefs.channel <= 16) channel = prefs.channel;
+    if (typeof prefs.setupGuideDismissed === 'boolean') {
+      setupGuideDismissed = prefs.setupGuideDismissed;
+    }
+    topEl.midiChannel.value = String(channel);
+
+    sharedMidiHost.bind();
+    window.addEventListener('focus', () => {
+      windowFocused = true;
+    });
+    window.addEventListener('blur', () => {
+      windowFocused = false;
+      releaseKbdNotes(false);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        windowFocused = false;
+        releaseKbdNotes(false);
+      } else if (typeof document.hasFocus !== 'function' || document.hasFocus()) {
+        windowFocused = true;
+      }
+    });
+
+    topEl.midiChannel.addEventListener('change', () => {
+      releaseKbdNotes(false);
+      channel = Number(topEl.midiChannel.value) || defaultChannel;
+      topEl.midiChannel.blur();
+      saveSharedPrefs({ channel });
+      for (const eng of enginesById.values()) {
+        eng.onSharedChannelChange(channel);
+      }
+      getActiveEngine()?.ctx.setActionStatus(`MIDI Channel set to ${channel}`);
+    });
+
+    if (topEl.btnOpenSetupGuide && topEl.setupGuideDialog) {
+      topEl.btnOpenSetupGuide.addEventListener('click', () => openSetupGuide());
+    }
+    if (topEl.btnSetupClose && topEl.setupGuideDialog) {
+      topEl.btnSetupClose.addEventListener('click', () => closeSetupGuide());
+    }
+    if (topEl.setupGuideDialog) {
+      topEl.setupGuideDialog.addEventListener('cancel', (e) => {
+        e.preventDefault();
+        closeSetupGuide();
+      });
+    }
+
+    topEl.modeSwitch?.querySelectorAll?.('.mode-switch-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        btn.blur?.();
+        switchMode(btn.dataset.modeId);
+      });
+    });
+
+    for (const eng of enginesById.values()) {
+      await eng.boot();
+      eng.onSharedChannelChange(channel);
+    }
+
+    sharedMidiHost.init();
+  }
+
+  return {
+    boot,
+    switchMode,
+    getActiveModeId: () => activeModeId,
+    getModeEngine: (id) => enginesById.get(id) || null,
+  };
 }

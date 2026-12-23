@@ -227,6 +227,18 @@ const engine = createEditorEngine({
       editBufTitle: 'Request current active Edit Buffer (04H type=4)',
     },
     archiveBrowserSubtitle: 'Audition old patches straight into the Matrix-1000 Edit Buffer (0DH) or pull favorites into your active 20-slot patch group.',
+    setupGuide: {
+      title: 'Oberheim Matrix-1000 — Front-Panel Setup',
+      intro: 'Check these settings on your Matrix-1000 before storing patches:',
+      actions: [
+        '<strong>Memory Protect = OFF</strong> — required to store patches into User Banks <code>0–1</code> (<code>#000–#199</code>).',
+        '<strong>MIDI Channel</strong> — set <strong>Channel</strong> in the top bar to match your Matrix-1000 (or leave the synth in Omni mode).',
+      ],
+      notes: [
+        '<strong>User vs. ROM Banks</strong> — Banks <code>0–1</code> (<code>#000–#199</code>) are user-writable; Banks <code>2–9</code> (<code>#200–#999</code>) are read-only ROM.',
+      ],
+      logHint: 'Matrix-1000 setup: Memory Protect = OFF for Bank 0–1 stores · match MIDI Channel',
+    },
     stashTitle: 'Archive Group & Start Fresh 20',
     stashSubtitle: 'Saves a dated snapshot to your local Group Archive, optionally saves a backup copy to disk, and starts a fresh 20-slot patch group.',
     layout: {

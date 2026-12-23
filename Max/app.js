@@ -110,6 +110,19 @@ const engine = createEditorEngine({
       selectOnlyTitle: 'Send MIDI Program Change to audition this preset on MAX without changing Scratch',
     },
     archiveBrowserSubtitle: 'Audition old patches in MAX scratch slot (#99) or pull favorites into your active patch group.',
+    setupGuide: {
+      title: 'Sequential Circuits MAX — MIDI Setup',
+      intro: 'Quick checks for editing and storing patches on your MAX (or Six-Trak):',
+      actions: [
+        '<strong>MIDI Channel</strong> — set <strong>Channel</strong> in the top bar to match the voice channel on your MAX (default <code>1</code>).',
+      ],
+      notes: [
+        '<strong>SysEx Auto-Enable</strong> — the editor automatically transmits <code>7EH</code> on connect to unlock SysEx.',
+        '<strong>Volatile User RAM (#80–#98)</strong> — MAX user RAM clears on power-off, so save your Patch Group to disk (<code>.json</code>) before powering down.',
+        '<strong>Borrowed Scratch Slot (#99)</strong> — live auditioning, Resend, and Compare write temporarily to slot <code>#99</code>.',
+      ],
+      logHint: 'MAX setup: match MIDI Channel · 7EH auto-sent · #80–#98 volatile RAM · #99 Scratch',
+    },
     stashTitle: 'Archive Group & Start Fresh',
     stashSubtitle: "Saves a dated snapshot to your local Group Archive, optionally saves a backup copy to disk, and clears slots 80–98.",
     layout: {

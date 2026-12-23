@@ -26,7 +26,7 @@
 ## 2. Voice Control Philosophy ("Hero" Panel + Full Parameter Coverage)
 
 - **~30–40 "hero" controls above the fold:** Surface the most musically immediate parameters first (oscillators, mix, filter + drive, filter/amp ADSRs, core LFO/mod, built-in FX) so complex synths feel as immediate and fun as the Sequential Circuits MAX.
-- **Every editor must implement all hardware parameters:** Place the remaining parameters (full mod matrices, extra envelopes/LFOs/filters, ramps, tracking gens, arp, hidden menus) in a collapsible **Deep Dive** drawer below the Synth Grid. *(All seven editors — `Max/`, `Matrix1000/`, `Pro800/`, `Blofeld/`, `K4r/`, `DeepMind12/`, and `JP8000/` — implement 100% of their single-patch hardware parameters.)*
+- **Every editor must implement all hardware parameters:** Place the remaining parameters (full mod matrices, extra envelopes/LFOs/filters, ramps, tracking gens, arp, hidden menus) in a collapsible **Deep Dive** drawer below the Synth Grid. *(All eight editors — `Max/`, `Matrix1000/`, `Pro800/`, `Blofeld/`, `K4r/`, `XD5/`, `DeepMind12/`, and `JP8000/` — implement 100% of their single-patch hardware parameters.)*
 - **Hero truthfulness for rich/cross-connected synths:** Never let hidden Deep Dive settings silently make a hero slider behave mysteriously on a fetched patch:
   - **Context-aware readouts:** Format hero values using active companion bytes (e.g., `CLK 1/8` when LFO Clocked is on, `48 · Tube` for Filter Drive, `Smp B:14` when a Sample Bank is active).
   - **Non-default Hero status pills (`.status-pill`):** Tiny clickable chips in subpanel headers that stay **invisible on Init patches** and appear only when a hidden parameter is non-default (`F2 ON`, `SERIAL`, `OSC→F2`, `MONO`, `SYNC→O3`, etc.). Clicking any pill opens Deep Dive straight to the relevant tab.
@@ -117,7 +117,7 @@
   - **New files reminder:** Whenever you create any new file, explicitly call it out in your reply so the user can `svn add` it.
   - **Verify after edits:** Run `bash /Users/poly/src/c/Synthestra/Tools/WebMidiEditors/tests/run_all.sh` after code changes.
   - **Planning & design docs:** Store dated architecture/implementation plans in `./planning/YYYY-MM-DD-<topic>.md` (with a date header) so staleness is obvious later.
-  - **All seven editors (`Max/`, `Matrix1000/`, `Pro800/`, `Blofeld/`, `K4r/`, `DeepMind12/`, `JP8000/`) are complete and unified** on `common/editor-engine.js`, `common/editor-chrome.js` (5B data-driven layout, header badge dropdown, sidebar `Clear` only — `Copy`/`Paste` removed), the Document ↔ Synth filing model, `common/group-sidebar.js`, `createUnsavedGuards()`, and packed-hex `.json` format.
+  - **All eight editors (`Max/`, `Matrix1000/`, `Pro800/`, `Blofeld/`, `K4r/`, `XD5/`, `DeepMind12/`, `JP8000/`) are complete and unified** on `common/editor-engine.js`, `common/editor-chrome.js` (5B data-driven layout, header badge dropdown, sidebar `Clear` only — `Copy`/`Paste` removed), the Document ↔ Synth filing model, `common/group-sidebar.js`, `createUnsavedGuards()`, and packed-hex `.json` format.
 - **Planned / next:**
   - **Kawai K1r** or other future editors.
   - Subtle **About / version + build-date** info readout across all editors (single-file addition in `common/editor-chrome.js`).
